@@ -1,0 +1,295 @@
+extends RefCounted
+## Best times for one circuit: everyone's, today's, and the ones you kept.
+## Any of them can be raced against.
+
+const R := preload("res://ui/roce.gd")
+const P := preload("res://ui/pieces.gd")
+const C := preload("res://ui/circuits.gd")
+const OTHERS := preload("res://ui/others.gd")
+const KEEP := "user://offline_ghosts/"
+
+var host: Node
+var pg: Dictionary
+var map := 0
+var _wait := 0                 # which question we are waiting on
+var tab := 0
+var _list: VBoxContainer
+var _where: Button
+var _tabs: Array
+var _say: Label
+
+
+static func open(on: Node, at: int) -> void:
+	var b = new()
+	b.host = on
+	b.map = at
+	b._build()
+
+
+func _build() -> void:
+	pg = R.over(host, "best times")
+	var keep := Node.new()                  # keeps this object alive with its page
+	keep.set_meta("page", self)
+	pg["self"].add_child(keep)
+	_where = R.button(pg["head"], "", _pick, R.NIGHT_UP, Vector2(260, R.TOUCH))
+	var bar := R.row(pg["body"], 14)
+	var hold := R.col(bar, 0)
+	R.grow(hold)
+	_tabs = R.choice(hold, ["everyone", "today", "kept"], tab, func(i):
+		tab = i
+		if i == 1:
+			map = Game.daily_map()
+		_show(), 150.0)
+	_say = R.words(pg["body"], "", R.T_SMALL)
+	var sc := R.scroll(pg["body"])
+	_list = R.col(sc, 10)
+	R.grow(_list)
+	var api = host.get_node_or_null("/root/Api")
+	if api != null:
+		api.leaderboard_loaded.connect(_got)
+		api.daily_loaded.connect(func(nm, _d, data):
+			if tab == 1:
+				_got(nm, data, true))
+		api.ghost_downloaded.connect(_ghost)
+	_show()
+
+
+func _name() -> String:
+	return String(Game.MAPS[map]["name"])
+
+
+func _pick() -> void:
+	C.open(host, "circuits", {
+		"note": func(i): return P.lap(Game.load_rec(String(Game.MAPS[i]["name"]))["best_lap"]),
+		"lit": func(i): return i == map,
+		"pick": func(i):
+			map = i
+			_show()})
+
+
+func _show() -> void:
+	_where.text = _name()
+	_where.disabled = tab == 1
+	R.clear(_list)
+	_say.text = ["the fastest laps by anyone. race them to see where they win time.",
+		"one circuit a day, the same for everyone.",
+		"laps you kept to race without internet."][tab]
+	if tab == 2:
+		_wait += 1
+		return _kept()
+	if not Prefs.share_times:
+		_wait += 1
+		R.words(_list, "sharing is off, so the game stays offline. turn it on to see everyone's times. your best laps are then shared too, under the name %s." % Prefs.player_name, R.T_BODY, R.CREAM)
+		R.button(R.row(_list, 14), "share my best times", func():
+			host.get_node("/root/Api").share(true)
+			_show(), R.SUN, Vector2(290, R.TOUCH))
+		return
+	R.words(_list, "looking for times…")
+	_wait += 1
+	var mine := _wait
+	host.get_tree().create_timer(6.0).timeout.connect(func():
+		if mine == _wait and is_instance_valid(_list):
+			_no_answer())
+	var api = host.get_node_or_null("/root/Api")
+	if api == null:
+		return
+	if tab == 1:
+		api.fetch_daily_leaderboard(_name(), Game.daily_day())
+	else:
+		api.fetch_leaderboard(_name())
+
+
+func _no_answer() -> void:
+	R.clear(_list)
+	R.words(_list, "the times can't be reached right now. they need internet. your own laps are safe on this device.", R.T_BODY, R.CREAM)
+	var r := R.row(_list, 14)
+	R.button(r, "try again", _show, R.SUN, Vector2(180, R.TOUCH))
+
+
+func _got(nm: String, data: Array, today := false) -> void:
+	if not Prefs.share_times or not is_instance_valid(_list) or nm != _name() or today != (tab == 1) or tab == 2:
+		return
+	_wait += 1                     # an answer came
+	R.clear(_list)
+	var answered: bool = host.get_node_or_null("/root/Api") != null and host.get_node("/root/Api").reached
+	if data.is_empty() and not answered:
+		return _no_answer()
+	if data.is_empty():
+		R.words(_list, "no times yet. yours can be the first.")
+		return
+	var api = host.get_node_or_null("/root/Api")
+	var me := String(api.my_uid()) if api != null else ""
+	data = OTHERS.visible(data)
+	for i in data.size():
+		var d: Dictionary = data[i]
+		var mine: bool = d.get("local_pending", false) or (me != "" and String(d.get("uid", "")) == me)
+		var r := _row("%d" % (i + 1), OTHERS.shown(d.get("player_name", "")), int(d.get("ship_idx", 0)),
+			float(d.get("time_seconds", INF)), mine)
+		var file := str(d.get("ghost_file", ""))
+		var more := func():
+			if not mine and str(d.get("uid", "")) != "":
+				R.button(r, "more", func(): OTHERS.open(host, d, nm, today, func():
+					_show()
+					_say.text = "hidden. to undo it, open settings and choose hidden players."), R.NIGHT_LINE, Vector2(100, 64), R.T_SMALL).tooltip_text = "hide or report"
+		if file == "" or file == "<null>":
+			R.gap(r, 0)
+			more.call()
+			continue
+		var have := FileAccess.file_exists(KEEP + file.get_file())
+		var b: Button
+		b = R.button(r, "kept" if have else "keep", func():
+			if FileAccess.file_exists(KEEP + file.get_file()):
+				return
+			Game.set_ghost_label(file.get_file(), OTHERS.shown(d["player_name"]))
+			_ask(file, true), R.NIGHT_LINE, Vector2(110, 64), R.T_SMALL)
+		R.button(r, "race it", func(): _ask(file, false), R.TEAL, Vector2(130, 64), R.T_SMALL)
+		more.call()
+
+
+func _row(rank: String, who: String, ship: int, t: float, mine: bool) -> HBoxContainer:
+	var p := PanelContainer.new()
+	var sb := R.flat(R.CREAM if mine else R.NIGHT_UP, 18)
+	sb.content_margin_left = 20
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	p.add_theme_stylebox_override("panel", sb)
+	p.custom_minimum_size.y = R.TOUCH
+	_list.add_child(p)
+	var r := R.row(p, 14)
+	var ink := R.NIGHT if mine else R.CREAM
+	if rank != "":
+		var k := R.label(r, rank, R.T_BODY, ink)
+		k.custom_minimum_size.x = 44
+	var s := P.Ship.new(clampi(ship, 0, Game.CHARACTERS.size() - 1), 52)
+	s.ring = false
+	r.add_child(s)
+	var n := R.label(r, who + (" (you)" if mine else ""), R.T_BODY, ink)
+	n.clip_text = true
+	R.grow(n)
+	if t < INF:
+		R.label(r, Game.fmt_time(t), R.T_BODY, ink).add_theme_font_override("font", R.figures(true))
+	for c in r.get_children():
+		if c is Label:
+			c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return r
+
+
+func _ask(file: String, keep: bool) -> void:
+	_say.text = "getting that lap…"
+	var api = host.get_node_or_null("/root/Api")
+	if api != null:
+		api.download_ghost(file, keep)
+	host.get_tree().create_timer(12.0).timeout.connect(func():
+		if is_instance_valid(_say) and _say.text == "getting that lap…":
+			_say.text = "that did not work. check your connection and try again.")
+
+
+func _ghost(file: String, data: PackedByteArray, keep := false) -> void:
+	if not is_instance_valid(_list):
+		return
+	if keep:
+		_store(file.get_file(), data)
+		_show()
+	else:
+		_race(data)
+
+
+func _store(file: String, data: PackedByteArray) -> void:
+	DirAccess.make_dir_absolute(KEEP)
+	var f := FileAccess.open(KEEP + file, FileAccess.WRITE)
+	if f:
+		f.store_buffer(data)
+		f.close()
+
+
+## Put that lap on the road and go.
+func _race(data: PackedByteArray) -> void:
+	var f := FileAccess.open(Game._dl_ghost_path(_name()), FileAccess.WRITE)
+	if f:
+		f.store_buffer(data)
+		f.close()
+	Game.selected_map = map
+	Prefs.last_map = _name()
+	Prefs.save_prefs()
+	Game.roll_race_chars()
+	Game.session_only = false
+	Game.in_cup = false
+	Game.tt_return_season = false
+	Game.mode = Game.TIME_TRIAL
+	load("res://ui/setup.gd").kind = "trial"
+	host.get_tree().change_scene_to_file("res://main.tscn")
+
+
+# --- Kept on this device ---------------------------------------------------------------
+
+func _kept() -> void:
+	var tail := "_%s.dat" % _name().to_lower().replace(" ", "_")
+	var some := false
+	if DirAccess.dir_exists_absolute(KEEP):
+		for file in DirAccess.get_files_at(KEEP):
+			if not file.ends_with(tail) or OTHERS.is_hidden(OTHERS.owner(file)):
+				continue
+			some = true
+			var d = _read(FileAccess.get_file_as_bytes(KEEP + file))
+			var r := _row("", Game.ghost_label(file), int(d.get("best_class", 0)), float(d.get("best_lap", INF)), false)
+			R.button(r, "rename", func(): _rename(file), R.NIGHT_LINE, Vector2(130, 64), R.T_SMALL)
+			R.button(r, "remove", func():
+				DirAccess.remove_absolute(KEEP + file)
+				_show(), R.NIGHT_LINE, Vector2(130, 64), R.T_SMALL)
+			R.button(r, "race it", func(): _race(FileAccess.get_file_as_bytes(KEEP + file)), R.TEAL, Vector2(130, 64), R.T_SMALL)
+	if not some:
+		R.words(_list, "nothing kept for %s yet. choose \"keep\" next to a lap, or paste one a friend sent you." % _name())
+	var r := R.row(_list, 14)
+	R.button(r, "copy my best lap", _copy, R.NIGHT_UP, Vector2(270, R.TOUCH))
+	R.button(r, "paste a lap", _paste, R.NIGHT_UP, Vector2(200, R.TOUCH))
+
+
+func _read(bytes: PackedByteArray) -> Dictionary:
+	if bytes.size() < 8:
+		return {}
+	var d = bytes_to_var(bytes.slice(4))
+	return d if d is Dictionary else {}
+
+
+func _copy() -> void:
+	if float(Game.load_rec(_name())["best_lap"]) == INF:
+		_say.text = "you have no lap here yet."
+		return
+	DisplayServer.clipboard_set(Marshalls.raw_to_base64(Game.replay_bytes(_name()).compress(FileAccess.COMPRESSION_GZIP)))
+	_say.text = "copied. send it to a friend, and they can paste it here."
+
+
+## A pasted lap is someone else's: it is kept as a lap to race, and never
+## touches your own records.
+func _paste() -> void:
+	var packed := Marshalls.base64_to_raw(DisplayServer.clipboard_get().strip_edges())
+	var bytes := packed.decompress_dynamic(8 << 20, FileAccess.COMPRESSION_GZIP) if packed.size() > 2 and packed[0] == 0x1f else PackedByteArray()
+	if not _read(bytes).has("ghost_pos"):
+		_say.text = "there is no lap to paste. copy the text your friend sent, all of it."
+		return
+	_ask_name("a friend", func(n):
+		var file := "%s_%s.dat" % [n.to_lower().validate_filename().replace(" ", "-"), _name().to_lower().replace(" ", "_")]
+		_store(file, bytes)
+		Game.set_ghost_label(file, n)
+		_show())
+
+
+func _rename(file: String) -> void:
+	_ask_name(Game.ghost_label(file), func(n):
+		Game.set_ghost_label(file, n)
+		_show())
+
+
+func _ask_name(now: String, cb: Callable) -> void:
+	var q := R.over(host, "whose lap is it?")
+	var r := R.row(q["body"], 14)
+	var e := R.field(r, now, 18)
+	R.grow(e)
+	var save := func():
+		var n := e.text.strip_edges()
+		q["close"].call()
+		cb.call(n if n != "" else "a friend")
+	R.button(r, "save", save, R.SUN, Vector2(170, R.TOUCH))
+	e.text_submitted.connect(func(_t): save.call())
+	e.grab_focus()

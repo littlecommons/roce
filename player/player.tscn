@@ -1,0 +1,39 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://player/player.gd" id="1"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_1"]
+radius = 18.0
+
+[sub_resource type="SceneReplicationConfig" id="SceneReplicationConfig_kqu6x"]
+properties/0/path = NodePath(":sync_position")
+properties/0/spawn = true
+properties/0/replication_mode = 1
+properties/1/path = NodePath(":sync_rotation")
+properties/1/spawn = true
+properties/1/replication_mode = 1
+properties/2/path = NodePath(":velocity")
+properties/2/spawn = true
+properties/2/replication_mode = 1
+properties/3/path = NodePath(":grip")
+properties/3/spawn = true
+properties/3/replication_mode = 1
+properties/4/path = NodePath(":is_gripping")
+properties/4/spawn = true
+properties/4/replication_mode = 1
+
+[node name="Player" type="CharacterBody2D" unique_id=1141753586]
+script = ExtResource("1")
+motion_mode = 1
+wall_min_slide_angle = 0.0
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=9217811]
+shape = SubResource("CircleShape2D_1")
+
+[node name="Camera2D" type="Camera2D" parent="." unique_id=480644481]
+zoom = Vector2(0.8, 0.8)
+position_smoothing_enabled = true
+position_smoothing_speed = 8.0
+
+[node name="Sync" type="MultiplayerSynchronizer" parent="." unique_id=934424113]
+replication_config = SubResource("SceneReplicationConfig_kqu6x")

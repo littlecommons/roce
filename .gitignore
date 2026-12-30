@@ -1,0 +1,27 @@
+# Rebuilt by Godot and Xcode
+.godot/
+build/
+DerivedData/
+
+# macOS
+.DS_Store
+
+# Your own settings: copy the example files
+core/online_config.gd
+core/online_config.gd.uid
+export_presets.cfg
+
+# Signing and secrets: never commit
+.env
+.env.*
+*.ipa
+*.pck
+*.xcarchive
+*.p8
+*.p12
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*serviceAccount*.json
+GoogleService-Info.plist
