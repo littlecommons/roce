@@ -17,12 +17,16 @@ var _list: VBoxContainer
 var _where: Button
 var _tabs: Array
 var _say: Label
+var _pick_for := Callable()    # a race on hold that wants another lap to race
+var _who := ""                 # whose lap you asked for
 
 
-static func open(on: Node, at: int) -> void:
+## `pick`: from a paused race. The lap you choose joins that race, and this runs.
+static func open(on: Node, at: int, pick := Callable()) -> void:
 	var b = new()
 	b.host = on
 	b.map = at
+	b._pick_for = pick
 	b._build()
 
 
@@ -35,7 +39,13 @@ func _build() -> void:
 	var bar := R.row(pg["body"], 14)
 	var hold := R.col(bar, 0)
 	R.grow(hold)
-	_tabs = R.choice(hold, ["everyone", "today", "kept"], tab, func(i):
+	var tabs := [0, 1, 2]
+	if _pick_for.is_valid():                # only laps of the circuit you are on
+		_where.visible = false
+		if map != Game.daily_map():
+			tabs = [0, 2]
+	_tabs = R.choice(hold, tabs.map(func(k): return ["everyone", "today", "kept"][k]), tab, func(k):
+		var i: int = tabs[k]
 		tab = i
 		if i == 1:
 			map = Game.daily_map()
@@ -142,7 +152,9 @@ func _got(nm: String, data: Array, today := false) -> void:
 				return
 			Game.set_ghost_label(file.get_file(), OTHERS.shown(d["player_name"]))
 			_ask(file, true), R.NIGHT_LINE, Vector2(110, 64), R.T_SMALL)
-		R.button(r, "race it", func(): _ask(file, false), R.TEAL, Vector2(130, 64), R.T_SMALL)
+		R.button(r, "race it", func():
+			_who = OTHERS.shown(d["player_name"])
+			_ask(file, false), R.TEAL, Vector2(130, 64), R.T_SMALL)
 		more.call()
 
 
@@ -209,6 +221,13 @@ func _race(data: PackedByteArray) -> void:
 	if f:
 		f.store_buffer(data)
 		f.close()
+	Game.dl_ghost_who = _who
+	Prefs.ghost_pick = true                 # you asked for it, so it shows
+	if _pick_for.is_valid():
+		Prefs.save_prefs()
+		pg["close"].call()
+		_pick_for.call()
+		return
 	Game.selected_map = map
 	Prefs.last_map = _name()
 	Prefs.save_prefs()
@@ -237,7 +256,9 @@ func _kept() -> void:
 			R.button(r, "remove", func():
 				DirAccess.remove_absolute(KEEP + file)
 				_show(), R.NIGHT_LINE, Vector2(130, 64), R.T_SMALL)
-			R.button(r, "race it", func(): _race(FileAccess.get_file_as_bytes(KEEP + file)), R.TEAL, Vector2(130, 64), R.T_SMALL)
+			R.button(r, "race it", func():
+				_who = Game.ghost_label(file)
+				_race(FileAccess.get_file_as_bytes(KEEP + file)), R.TEAL, Vector2(130, 64), R.T_SMALL)
 	if not some:
 		R.words(_list, "nothing kept for %s yet. choose \"keep\" next to a lap, or paste one a friend sent you." % _name())
 	var r := R.row(_list, 14)

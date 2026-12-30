@@ -17,7 +17,11 @@ func _ready() -> void:
 
 ## Only an outline, so nobody mistakes it for a ship they could hit.
 func _draw() -> void:
-	draw_circle(Vector2.ZERO, radius, Color(color, 0.22), true, -1.0, true)
-	draw_arc(Vector2.ZERO, radius, 0, TAU, 36, Color(color, 0.9), 2.5, true)
+	paint(self, Vector2.ZERO, radius, color)
 	if char_idx >= 0:
 		Game.draw_class_icon(self, char_idx, radius * 0.55, Color(color, 0.7))
+
+
+static func paint(ci: CanvasItem, at: Vector2, r: float, col: Color) -> void:
+	ci.draw_circle(at, r, Color(col, 0.22), true, -1.0, true)
+	ci.draw_arc(at, r, 0, TAU, 36, Color(col, 0.9), 2.5, true)

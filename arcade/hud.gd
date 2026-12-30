@@ -4,6 +4,7 @@ extends CanvasLayer
 
 const D := preload("res://arcade/arcade_data.gd")
 const R := preload("res://ui/roce.gd")
+const FOOT := preload("res://ui/pause_foot.gd")
 
 const HINTS := preload("res://ui/hints.gd")
 
@@ -60,6 +61,7 @@ func _ready() -> void:
 	_pause_btn = R.button(self, "", func(): pause(true), Color(R.NIGHT, 0.85), Vector2(R.TOUCH, R.TOUCH))
 	_pause_btn.focus_mode = Control.FOCUS_NONE
 	_pause_btn.name = "Pause"
+	_pause_btn.accessibility_name = "pause"
 	var bars := Bars.new()
 	bars.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_pause_btn.add_child(bars)
@@ -176,7 +178,7 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch and e.pressed and e.index > 0 and not _sheet_on and _pause_btn.visible \
 			and _pause_btn.get_global_rect().has_point(e.position):
 		pause(true)
-	if e.is_action_pressed("ui_cancel") and not race.ended:
+	if e.is_action_pressed("ui_cancel") and not race.ended and not FOOT.deeper(_sheet):
 		get_viewport().set_input_as_handled()
 		pause(not _sheet_on)
 
@@ -205,15 +207,8 @@ func pause(on: bool) -> void:
 	mid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var g := R.go(mid, "keep racing", func(): pause(false), Vector2(420, 88))
 	R.button(mid, "start again", again, R.NIGHT_UP, Vector2(420, R.TOUCH))
-	var snd := R.button(mid, "", func(): pass, R.NIGHT_UP, Vector2(420, R.TOUCH))
-	var paint := func(): snd.text = "sound is on" if Prefs.sound_on else "sound is off"
-	snd.pressed.connect(func():
-		Prefs.sound_on = not Prefs.sound_on
-		Prefs.save_prefs()
-		Sfx.refresh()
-		paint.call())
-	paint.call()
 	R.button(mid, "back to the season" if Game.arcade_for > 0 else "leave the race", leave, R.NIGHT_UP, Vector2(420, R.TOUCH))
+	FOOT.add(mid, _sheet, _layout)
 	if not _touch:
 		g.grab_focus()
 

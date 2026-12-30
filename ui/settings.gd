@@ -12,8 +12,14 @@ const FAMILY := [
 	["so la", "so-la"]]
 
 
-static func open(host: Node) -> void:
-	var pg := R.over(host, "settings", func(): Prefs.save_prefs())
+## `back` is for a race on hold: it runs when you return there. Nothing here then
+## takes the race away.
+static func open(host: Node, back := Callable()) -> void:
+	var racing := back.is_valid()
+	var pg := R.over(host, "settings", func():
+		Prefs.save_prefs()
+		if racing:
+			back.call())
 	var sc := R.scroll(pg["body"])
 	var all := R.col(sc, 26)
 	R.grow(all)
@@ -37,7 +43,7 @@ static func open(host: Node) -> void:
 		Sfx.refresh())
 	R.toggle(a, "music", Prefs.music_on, func(on):
 		Prefs.music_on = on
-		Sfx.music(on))
+		Sfx.music(on, Sfx.mood))
 	R.toggle(a, "buzz", Prefs.haptics_on, func(on):
 		Prefs.haptics_on = on
 		if on:
@@ -73,7 +79,8 @@ static func open(host: Node) -> void:
 	R.grow(e)
 	_my_id(e)
 	R.link(e, "hidden players", func(): load("res://ui/others.gd").hidden(host))
-	R.link(e, "erase everything", func(): _erase(host))
+	if not racing:
+		R.link(e, "erase everything", func(): _erase(host))
 
 	var more := R.row(all, 14)
 	for w in [["help", "/roce/support.html"], ["privacy", "/roce/privacy.html"]]:

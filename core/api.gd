@@ -25,6 +25,9 @@ var _global_confirmed: Dictionary = {} # map -> fastest accepted this session
 var _daily_candidates: Dictionary = {} # day|map -> fastest local lap this session
 
 func _ready() -> void:
+	# Times keep coming and going while a race is paused.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	Firebase.process_mode = Node.PROCESS_MODE_ALWAYS
 	_auth = Firebase.Auth
 	if firebase_config.is_empty():
 		return
@@ -308,6 +311,7 @@ func fetch_daily_leaderboard(map_name: String, day: int) -> void:
 
 func fetch_world_record(map_name: String) -> Dictionary:
 	if not await _await_login():
+		reached = false
 		var local_only := _local_global_row(map_name)
 		world_record_loaded.emit(map_name, local_only)
 		return local_only
@@ -318,6 +322,7 @@ func fetch_world_record(map_name: String) -> Dictionary:
 	query.limit(1 + Prefs.hidden.size())     # enough to find the first one you did not hide
 	
 	var result = await _firestore.query(query)
+	reached = result is Array
 	var record: Dictionary = {}
 	if result != null and result is Array:
 		var rows := OTHERS.visible(result.filter(func(doc): return doc != null).map(func(doc): return doc.get_unsafe_document()))

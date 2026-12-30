@@ -94,24 +94,32 @@ var _lap_flash := 0.0
 
 # Time-trial ghost (replay of your all-time best lap)
 var _ghost: Node2D
-var _ghost_i: int = 0
+var _ghost_i: int = 0                  # how far into the lap every ghost is
 const OTHERS := preload("res://ui/others.gd")
+const TODAY := Color("c3a6ff")
 var _dl_ghost: Node2D
-var _dl_ghost_i: int = 0
 var _sess_ghost: Node2D
-var _sess_ghost_i: int = 0
 var _rec_pos := PackedVector2Array()
 var _rec_rot := PackedFloat32Array()
 var _sess_ghost_pos := PackedVector2Array()
 var _sess_ghost_rot := PackedFloat32Array()
 var _wr_time: float = INF
+var _wr_who := ""              # "you", or whose it is; "" while nobody told us
+
+# Your best lap as "how long to get this far", one number per step of the road,
+# and the lap you are on in the same form. Their difference is the live gap.
+var _best_at := PackedFloat32Array()
+var _run_at := PackedFloat32Array()
+var _run_i := -1
+var _gap := 0.0
+var _line_i := 0
 
 # The screen on top (numbers, pause, results). Everything visible is in there.
 var screen
-var _daily_text := ""
+var _daily_text := ""          # only on today's circuit, and only once we know
+var _daily_known := false
 var _daily_best := INF         # the time shown on that line (for live updates)
 var _daily_cb: Callable
-var _wr_text: String = ""
 var _toast_t := 0.0
 var _prev_place := 0           # for the overtake chirp
 
@@ -160,6 +168,8 @@ func _ready() -> void:
 	screen.g = self
 	add_child(screen)
 	screen.build()
+	_line_i = track.nearest_index(_finish_p)
+	_learn_best()
 	_fetch_daily_best()
 	if _mode == Game.TIME_TRIAL:
 		_build_ghost()
@@ -193,17 +203,21 @@ func _ready() -> void:
 		cloud_refresh.timeout.connect(func():
 			var latest = await api.fetch_world_record(map_name)
 			_apply_world_record(latest)
-			if _daily_cb.is_valid():
-				api.fetch_daily_leaderboard(map_name, Game.daily_day()))
+			_ask_daily())
 
 func _apply_world_record(wr: Dictionary) -> void:
 	if wr == null or wr.is_empty():
 		return
 	_wr_time = float(wr.get("time_seconds", INF))
-	_wr_text = "best of everyone  %s, %s" % [Game.fmt_time(_wr_time),
-		OTHERS.shown(wr.get("player_name", ""))]
+	if not _is_me(wr):
+		_wr_who = OTHERS.shown(wr.get("player_name", ""))
+	else:                      # our own lap: only a record once the server was heard
+		_wr_who = "you" if get_node("/root/Api").reached else ""
 
 
+func _is_me(row: Dictionary) -> bool:
+	return row.get("local_pending", false) \
+		or (Prefs.online_id != "" and String(row.get("uid", "")) == Prefs.online_id)
 
 ## Auto-pause when the app loses focus — a notification banner, the volume HUD,
 ## a call, or backgrounding. This both avoids a big catch-up time-step spike when
@@ -827,11 +841,7 @@ func _on_zone_done(r: Dictionary, z: int, t: float) -> void:
 
 func _on_lap_done(r: Dictionary, t: float) -> void:
 	if r.get("is_player", false) and int(r.get("lap", 0)) < 0:
-		_ghost_i = 0
-		_dl_ghost_i = 0
-		_sess_ghost_i = 0
-		_rec_pos = PackedVector2Array()
-		_rec_rot = PackedFloat32Array()
+		_reset_player_lap_capture()
 	if int(r.get("lap", 0)) < 0:
 		return
 	if t <= 0.5:
@@ -879,13 +889,13 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 			Game.maybe_submit_daily(map_name, t, ci)
 			# Live line update, same as the WR label — no need to leave the
 			# race to see your own daily best on the board.
-			if _daily_cb.is_valid() and t < _daily_best:
+			if _daily_known and t < _daily_best:
 				_daily_best = t
-				_daily_text = "best today  %s, you" % Game.fmt_time(t)
+				_daily_text = "today's best %s, you" % Game.fmt_time(t)
 		
 		if legal and t < _wr_time:
 			_wr_time = t
-			_wr_text = "best of everyone  %s, you" % Game.fmt_time(_wr_time)
+			_wr_who = "you" if _wr_who != "" else ""
 				
 		# Per-class + activity bookkeeping (legal-pace laps only).
 		if legal:
@@ -905,6 +915,7 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 				if _rec_pos.size() > 2:
 					_rec["ghost_pos"] = _rec_pos.duplicate()
 					_rec["ghost_rot"] = _rec_rot.duplicate()
+					_best_at = _run_at.duplicate()
 				if _ghost != null:
 					_ghost.char_idx = ci
 				Game.save_rec(map_name, _rec)
@@ -935,11 +946,7 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 		if not _solo:
 			_pos_hist.append(_player_place())
 		# Restart ghost playback + recording for the next lap.
-		_ghost_i = 0
-		_dl_ghost_i = 0
-		_sess_ghost_i = 0
-		_rec_pos = PackedVector2Array()
-		_rec_rot = PackedFloat32Array()
+		_reset_player_lap_capture()
 		if _mode == Game.TIME_TRIAL:
 			_handle_class_switch()
 	else:
@@ -1042,23 +1049,39 @@ func _on_player_done() -> void:
 	else:
 		_show_results()
 
-## Today's best time on this circuit, for those who show more numbers.
+func _is_daily() -> bool:
+	return String(Game.MAPS[Game.daily_map()]["name"]) == map_name
+
+
+## Today's circuit: everyone's best today is on screen while you drive. Only
+## what the server really said, so without a connection there is no line at all.
 func _fetch_daily_best() -> void:
 	var api = get_node_or_null("/root/Api")
-	if api == null or String(Game.MAPS[Game.daily_map()]["name"]) != map_name:
+	if api == null or not _is_daily():
 		return
 	_daily_cb = func(nm: String, _d: int, data: Array) -> void:
-		if nm != map_name:
+		if nm != map_name or not api.reached or not _is_daily():
 			return
+		_daily_known = true
 		if data.is_empty():
 			_daily_best = INF
-			_daily_text = "best today  nobody yet"
+			_daily_text = "no time today yet"
 		else:
 			_daily_best = float(data[0].get("time_seconds", INF))
-			_daily_text = "best today  %s, %s" % [Game.fmt_time(_daily_best),
-				OTHERS.shown(data[0].get("player_name", ""))]
+			_daily_text = "today's best %s, %s" % [Game.fmt_time(_daily_best),
+				"you" if _is_me(data[0]) else OTHERS.shown(data[0].get("player_name", ""))]
 	api.daily_loaded.connect(_daily_cb)
-	api.fetch_daily_leaderboard(map_name, Game.daily_day())
+	_ask_daily()
+
+
+func _ask_daily() -> void:
+	if not _daily_cb.is_valid():
+		return
+	if _is_daily():
+		get_node("/root/Api").fetch_daily_leaderboard(map_name, Game.daily_day())
+	else:                      # midnight passed while you were driving
+		_daily_known = false
+		_daily_text = ""
 
 func _exit_tree() -> void:
 	_hurry(1)
@@ -1177,11 +1200,7 @@ func _restart_time_trial_lap() -> void:
 	_reseed_racer_progress(r)
 	p_splits = [-1.0, -1.0, -1.0, -1.0]
 	p_zone_color = [0, 0, 0, 0]
-	_ghost_i = 0
-	_dl_ghost_i = 0
-	_sess_ghost_i = 0
-	_rec_pos = PackedVector2Array()
-	_rec_rot = PackedFloat32Array()
+	_reset_player_lap_capture()
 	for pair in _telems:
 		if pair[1] == player:
 			pair[0].discard_current_lap(player)
@@ -1222,8 +1241,8 @@ func _reset_player_lap_capture() -> void:
 	# The flying run-up is deliberately untimed and must not become part of a
 	# saved PB/session ghost. Playback also re-anchors at the timing line.
 	_ghost_i = 0
-	_dl_ghost_i = 0
-	_sess_ghost_i = 0
+	_run_i = -1
+	_run_at.fill(-1.0)
 	_rec_pos = PackedVector2Array()
 	_rec_rot = PackedFloat32Array()
 
@@ -1324,52 +1343,89 @@ func _build_ghost() -> void:
 	_dl_ghost.visible = false
 	add_child(_dl_ghost)
 	_sess_ghost = GHOST.new()
-	_sess_ghost.color = Color("c3a6ff")   # your best today
+	_sess_ghost.color = TODAY       # your best today
 	_sess_ghost.visible = false
 	add_child(_sess_ghost)
 
 func _update_ghost() -> void:
 	if not is_instance_valid(player):
 		return
-		
 	# Record position across all game modes for potential PB saving!
 	_rec_pos.append(player.global_position)
 	_rec_rot.append(player.rotation)
-	
+	_note_progress(_player_entry())
 	if _mode != Game.TIME_TRIAL:
 		return
-	
-	if _ghost != null:
-		var gp: PackedVector2Array = _rec.get("ghost_pos", PackedVector2Array())
-		if gp.size() < 2:
-			_ghost.visible = false
-		else:
-			_ghost.visible = true
-			var idx: int = mini(_ghost_i, gp.size() - 1)
-			_ghost.global_position = gp[idx]
-			_ghost.rotation = _rec["ghost_rot"][idx]
-			_ghost_i += 1
-			
-	if _dl_ghost != null and Game.dl_ghost.has("ghost_pos"):
-		var gp2: PackedVector2Array = Game.dl_ghost["ghost_pos"]
-		if gp2.size() < 2:
-			_dl_ghost.visible = false
-		else:
-			_dl_ghost.visible = true
-			var idx2: int = mini(_dl_ghost_i, gp2.size() - 1)
-			_dl_ghost.global_position = gp2[idx2]
-			_dl_ghost.rotation = Game.dl_ghost["ghost_rot"][idx2]
-			_dl_ghost_i += 1
-			
-	if _sess_ghost != null and _sess_ghost_pos.size() > 1:
-		_sess_ghost.visible = true
-		var idx3: int = mini(_sess_ghost_i, _sess_ghost_pos.size() - 1)
-		_sess_ghost.global_position = _sess_ghost_pos[idx3]
-		_sess_ghost.rotation = _sess_ghost_rot[idx3]
-		_sess_ghost_i += 1
-	else:
-		if _sess_ghost != null:
-			_sess_ghost.visible = false
+	# All three run even while hidden, so one switched on in the pause menu is
+	# where it should be, in the middle of the lap.
+	_play_ghost(_ghost, Prefs.ghost_best, _rec)
+	_play_ghost(_dl_ghost, Prefs.ghost_pick, Game.dl_ghost)
+	_play_ghost(_sess_ghost, Prefs.ghost_sess, {"ghost_pos": _sess_ghost_pos, "ghost_rot": _sess_ghost_rot})
+	_ghost_i += 1
+
+
+func _play_ghost(gh: Node2D, on: bool, lap: Dictionary) -> void:
+	var at: PackedVector2Array = lap.get("ghost_pos", PackedVector2Array())
+	gh.visible = on and at.size() > 1
+	if gh.visible:
+		var i := mini(_ghost_i, at.size() - 1)
+		gh.global_position = at[i]
+		gh.rotation = lap["ghost_rot"][i]
+
+
+## Another lap to race, picked in the pause menu: it joins the lap you are on.
+func _new_pick() -> void:
+	Game.load_dl_ghost(map_name)
+	_dl_ghost.char_idx = int(Game.dl_ghost.get("best_class", -1))
+
+
+# --- How far ahead of your best lap you are ------------------------------------
+
+func _note_progress(me: Dictionary) -> void:
+	if me.is_empty() or bool(me.get("skip_lap", false)) or int(me["lap"]) < 0 or not started:
+		return
+	var t := race_time - float(me["last_cross"])
+	var i := _mark(_run_at, _run_i, int(me["track_unwrapped"]), t)
+	# Compared when a new step is reached, or the clock alone would make it flicker.
+	if (i != _run_i or t - _run_at[i] > 0.3) and i >= 0 and not _best_at.is_empty():
+		var k := i
+		while k > 0 and _best_at[k] < 0.0:       # the very end of a lap can be unmarked
+			k -= 1
+		_gap = t - maxf(0.0, _best_at[k])
+	_run_i = i
+
+
+## Notes the time for every step of the road reached since the last one. Steps
+## only go forward, so the line itself and driving backwards change nothing.
+func _mark(at: PackedFloat32Array, last: int, road: int, t: float) -> int:
+	var i := posmod(road - _line_i, at.size())
+	if i <= last or i > last + 40:
+		return last
+	for k in range(last + 1, i + 1):
+		at[k] = t
+	return i
+
+
+## The same for the lap saved from another day, once, before the start.
+func _learn_best() -> void:
+	_run_at.resize(track.samples)
+	_run_at.fill(-1.0)
+	var path: PackedVector2Array = _rec["ghost_pos"]
+	if path.size() < 2:
+		return
+	var at := _run_at.duplicate()
+	var last := -1
+	var r := {"track_idx": _line_i, "track_unwrapped": _line_i, "cp_g": 1 << 30}
+	for k in path.size():
+		_advance_track_progress(r, path[k])
+		last = _mark(at, last, int(r["track_unwrapped"]), k / 60.0)
+	_best_at = at
+
+
+## Seconds behind your best lap here right now, negative when ahead. INF: no lap
+## to compare with.
+func gap_to_best() -> float:
+	return INF if _best_at.is_empty() or _run_i < 0 else _gap
 
 
 # --- HUD ---------------------------------------------------------------------
@@ -1922,7 +1978,9 @@ func _leave_word() -> String:
 
 
 func _where() -> String:
-	return "%s, level %d" % [map_name, Game.difficulty + 1] if not Game.is_mp_session() else map_name
+	if Game.is_mp_session() or _mode == Game.TIME_TRIAL:      # nobody there has a level
+		return map_name
+	return "%s, level %d" % [map_name, Game.difficulty + 1]
 
 
 ## What you can do from the results, the most likely thing first.

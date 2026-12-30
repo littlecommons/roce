@@ -82,11 +82,12 @@ func _ready() -> void:
 	var set := R.col(foot, 8)
 	R.grow(set)
 	set.alignment = BoxContainer.ALIGNMENT_CENTER
-	_level_row(set)
+	if kind != "trial":                        # there you race nobody, so nobody has a level
+		_level_row(set)
 	if kind == "session":
 		R.choice(set, LENGTHS.map(func(s): return Game.fmt_quali(s)), maxi(0, LENGTHS.find(minutes)),
 			func(i): minutes = LENGTHS[i], 104.0)
-	elif kind == "race":
+	elif kind in ["race", "trial"]:
 		_extra = R.label(set, "", R.T_SMALL, R.SOFT)
 	_go = R.go(foot, k["go"], start, Vector2(300, 110))
 	_go.size_flags_vertical = Control.SIZE_SHRINK_END
@@ -250,7 +251,10 @@ func _refresh() -> void:
 	if _level:
 		_level.text = "level %d, %s" % [Game.difficulty + 1, P.level_word(Game.difficulty)]
 		_segs.queue_redraw()
-	if _extra:
+	if _extra and kind == "trial":
+		var every: int = Game.cfg_alt_laps
+		_extra.text = "as many laps as you like%s" % ("" if every == 0 else ", with a new ship every %s" % ("lap" if every == 1 else "%d laps" % every))
+	elif _extra:
 		_extra.text = "%d laps%s" % [laps if laps > 0 else Game.race_laps(m),
 			", after %s of qualifying" % Game.fmt_quali(quali) if quali > 0.0 else ""]
 
@@ -355,7 +359,7 @@ func _options() -> void:
 ## What you see while driving. Also in settings.
 static func driving(v: Node) -> void:
 	R.toggle(v, "more numbers", Prefs.more_numbers, func(on): Prefs.more_numbers = on,
-		"speed, parts of the lap and records while you drive")
+		"speed, how far ahead or behind you are, and records")
 	R.toggle(v, "hide rivals in qualifying", Prefs.quali_hide_ai, func(on): Prefs.quali_hide_ai = on)
 	R.toggle(v, "hide the live order in qualifying", Prefs.quali_hide_board, func(on): Prefs.quali_hide_board = on)
 	R.toggle(v, "hide news in qualifying", Prefs.quali_hide_announce, func(on): Prefs.quali_hide_announce = on)

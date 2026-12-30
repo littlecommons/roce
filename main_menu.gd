@@ -5,7 +5,6 @@ extends Control
 const R := preload("res://ui/roce.gd")
 const P := preload("res://ui/pieces.gd")
 const W := preload("res://ui/word.gd")
-const PT := preload("res://ui/word_points.gd")
 const OPENING := preload("res://ui/opening.gd")
 const SETUP := preload("res://ui/setup.gd")
 
@@ -70,13 +69,7 @@ func _ready() -> void:
 	var foot := R.row(end, 14)
 	for e in [["best times", _best], ["your laps", func(): _to("res://ui/stats_hub.tscn")], ["how to play", _how], ["settings", _settings]]:
 		R.grow(R.button(foot, e[0], e[1], R.NIGHT, Vector2(150, R.TOUCH)))
-	# Who made it, as in abcdash: always in view, and not a button.
-	var by := R.row(pg["body"] if tall else end, 9)
-	by.alignment = BoxContainer.ALIGNMENT_CENTER
-	var bird := P.Glyph.new(_bird_sign)
-	bird.custom_minimum_size = Vector2(32, 24)
-	by.add_child(bird)
-	R.label(by, "by little commons", R.T_SMALL, R.SOFT)
+	P.made_by(pg["body"] if tall else end)       # always in view
 
 	if OPENING.wanted():
 		var o := OPENING.new()
@@ -220,15 +213,6 @@ func _flag_sign(ci: Control, c: Vector2) -> void:
 		for x in 5:
 			if (x + y) % 2 == 0:
 				ci.draw_rect(Rect2(c + Vector2(-40 + x * 17, -34 + y * 17), Vector2(17, 17)), R.CREAM)
-
-
-func _bird_sign(ci: Control, c: Vector2) -> void:
-	var k := 22.0 / 42.0
-	ci.draw_set_transform(c - Vector2(32.2, 32.9) * k, 0.0, Vector2(k, k))
-	ci.draw_polyline(PT.BIRD, R.SOFT, 5.0, true)
-	for q in [PT.BIRD[0], PT.BIRD[-1]]:         # round ends
-		ci.draw_circle(q, 2.5, R.SOFT, true, -1.0, true)
-	ci.draw_set_transform(Vector2.ZERO)
 
 
 func _clock_sign(ci: Control, c: Vector2) -> void:

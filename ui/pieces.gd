@@ -2,6 +2,7 @@ extends RefCounted
 ## Drawn pieces shared by roce's screens: circuits, ships, bars, the kerb.
 
 const R := preload("res://ui/roce.gd")
+const PT := preload("res://ui/word_points.gd")
 
 
 ## A circuit drawn as a road, with a kerb where the lap starts.
@@ -183,6 +184,25 @@ static func bars(col := R.CREAM) -> Glyph:
 	return Glyph.new(func(ci, c):
 		for x in [-11, 4]:
 			ci.draw_rect(Rect2(c + Vector2(x, -13), Vector2(7, 26)), col))
+
+
+## Who made it, as in abcdash. Not a button.
+static func made_by(parent: Node) -> void:
+	var by := R.row(parent, 9)
+	by.alignment = BoxContainer.ALIGNMENT_CENTER
+	var bird := Glyph.new(_bird)
+	bird.custom_minimum_size = Vector2(32, 24)
+	by.add_child(bird)
+	R.label(by, "by little commons", R.T_SMALL, R.SOFT)
+
+
+static func _bird(ci: Control, c: Vector2) -> void:
+	var k := 22.0 / 42.0
+	ci.draw_set_transform(c - Vector2(32.2, 32.9) * k, 0.0, Vector2(k, k))
+	ci.draw_polyline(PT.BIRD, R.SOFT, 5.0, true)
+	for q in [PT.BIRD[0], PT.BIRD[-1]]:         # round ends
+		ci.draw_circle(q, 2.5, R.SOFT, true, -1.0, true)
+	ci.draw_set_transform(Vector2.ZERO)
 
 
 static func ship_name(i: int) -> String:

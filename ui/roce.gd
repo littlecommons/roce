@@ -370,7 +370,8 @@ static func area(parent: Node, bg := NIGHT_UP, pad := 24) -> VBoxContainer:
 
 
 ## On or off. The knob moves and the word changes, so colour is never alone.
-static func toggle(parent: Node, text: String, on: bool, cb: Callable, note := "") -> void:
+## `sign` is a small drawing in front of the words.
+static func toggle(parent: Node, text: String, on: bool, cb: Callable, note := "", sign: Control = null) -> void:
 	var h := {"on": on}
 	var parts := {}
 	var r := line(parent, func():
@@ -379,6 +380,8 @@ static func toggle(parent: Node, text: String, on: bool, cb: Callable, note := "
 		parts["knob"].queue_redraw()
 		cb.call(h["on"])
 		Prefs.save_prefs(), ROW)
+	if sign:
+		r.add_child(sign)
 	var v := col(r, -2)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -14,6 +14,9 @@ var reduce_motion: bool = false
 var last_map: String = ""      # the circuit you chose last
 var more_numbers: bool = false   # speed, parts and records while driving
 var use_left: bool = false       # arcade: power-up button on the left side
+var ghost_best := true          # time trial: which laps drive along with you
+var ghost_sess := true
+var ghost_pick := true
 var master_volume: float = 1.0   # 0..1, applied to the Master audio bus
 
 # Qualifying display toggles (the session is always simulated the same; these
@@ -88,6 +91,9 @@ func load_prefs() -> void:
 		last_map = String(d.get("last_map", ""))
 		more_numbers = bool(d.get("more_numbers", false))
 		use_left = bool(d.get("use_left", false))
+		ghost_best = bool(d.get("ghost_best", true))
+		ghost_sess = bool(d.get("ghost_sess", true))
+		ghost_pick = bool(d.get("ghost_pick", true))
 		share_times = bool(d.get("share_times", true))
 		online_id = String(d.get("online_id", ""))
 		hidden = d.get("hidden", {}) if d.get("hidden") is Dictionary else {}
@@ -135,6 +141,9 @@ func save_prefs() -> void:
 			"last_map": last_map,
 			"more_numbers": more_numbers,
 			"use_left": use_left,
+			"ghost_best": ghost_best,
+			"ghost_sess": ghost_sess,
+			"ghost_pick": ghost_pick,
 			"share_times": share_times,
 			"online_id": online_id,
 			"hidden": hidden,

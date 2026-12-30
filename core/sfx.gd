@@ -102,9 +102,13 @@ func crash(severity: float) -> void:
 	play("crash", lerpf(-16.0, -2.0, severity), randf_range(0.9, 1.1))
 	Prefs.haptic(int(lerpf(10.0, 40.0, severity)))
 
+var mood := "menu"               # the last one asked for, to go on with after a switch
+
 ## Music with moods: "menu" (synthwave), and three RACE loops picked by the
 ## circuit tier — "bright" (Easy/Medium), "dark" (Hard), "apex" (Expert).
 func music(on: bool, kind: String = "menu") -> void:
+	if on:
+		mood = kind
 	if on and Prefs.music_on:
 		var st: AudioStreamWAV = _streams.get("music_" + kind, _streams["music_menu"])
 		if _music.stream != st:

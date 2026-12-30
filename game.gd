@@ -254,6 +254,7 @@ const MULTIPLAYER := 6
 const MULTIPLAYER_QUALI := 7
 static var mode: int = QUICK
 static var dl_ghost: Dictionary = {}
+static var dl_ghost_who := ""           # whose lap that is
 
 # =============================================================================
 # DAILY CIRCUIT — one featured map per day, resetting at midnight EST
@@ -1289,6 +1290,7 @@ static func load_dl_ghost(map_name: String) -> void:
 
 static func clear_dl_ghosts() -> void:
 	dl_ghost.clear()
+	dl_ghost_who = ""
 	var dir = DirAccess.open("user://")
 	if dir:
 		dir.list_dir_begin()
