@@ -119,6 +119,7 @@ func build() -> void:
 	_hints.touch = touch
 	add_child(_hints)
 	get_viewport().size_changed.connect(_layout)
+	_card.resized.connect(_seat_words)
 	_dress()
 	_card.visible = not Prefs.more_numbers      # no empty box during the countdown
 	_board.visible = false
@@ -172,10 +173,7 @@ func _layout() -> void:
 	_mid.size = Vector2(400, 60)
 	_clock.position = Vector2(vs.x * 0.5 - 200, top + (62 if kind == "quali" else 44))
 	_clock.size = Vector2(400, 40)
-	_say.position = Vector2(0, vs.y * 0.21)
-	_say.size = Vector2(vs.x, 56)
-	_news.position = Vector2(0, vs.y * 0.21 + 54)
-	_news.size = Vector2(vs.x, 40)
+	_seat_words()
 	_count.size = vs
 	_pause_btn.position = Vector2(r - R.TOUCH, t)
 	if _again_btn:
@@ -186,16 +184,52 @@ func _layout() -> void:
 	_hints.seat()
 
 
+## The big line and the quiet one under it: in the middle, but never over the
+## corner and never over your ship. On an iPad below the corner, else as far to the
+## right as it takes, and a bit smaller if the right side is close.
+func _seat_words() -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var edge := _card.position.x + _card.size.x
+	if not Prefs.more_numbers:                 # no ground there, so only its words count
+		edge = 0.0
+		for w in [_big, _under, _day, _near]:
+			if w.is_visible_in_tree() and w.text != "":
+				edge = maxf(edge, _card.position.x + minf(_wide(w), _card.size.x))
+	edge = edge + 18.0 if _card.visible and edge > 0.0 else 0.0
+	var y := vs.y * 0.21
+	var end: float = (_board if kind == "quali" else _map).position.x - 10.0
+	var under := maxf(y, _card.position.y + _card.size.y + 10.0)
+	if edge > 0.0 and end - edge < 560.0 and under + 94.0 < vs.y * 0.5 - 60.0:
+		y = under
+		edge = 0.0
+	for w in [_say, _news]:
+		var full: int = 40 if w == _say else R.T_BODY
+		w.add_theme_font_size_override("font_size", full)
+		if edge > 0.0:
+			w.add_theme_font_size_override("font_size", clampi(int(full * (end - edge) / maxf(1.0, _wide(w))), 24, full))
+		w.size = Vector2(vs.x, 56 if w == _say else 40)
+		var left: float = (vs.x - _wide(w)) * 0.5
+		w.position = Vector2(maxf(0.0, edge - left), y if w == _say else y + 54.0)
+
+
+## How wide its words really are. A label that may end in dots says almost nothing.
+func _wide(l: Label) -> float:
+	return l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+
+
 # --- While driving ----------------------------------------------------------------
 
 func say(text: String, col := R.CREAM, secs := 2.2) -> void:
 	_say.text = text
 	_say.add_theme_color_override("font_color", col)
 	_say_left = secs
+	_seat_words()
 
 
 func news(text: String) -> void:
-	_news.text = text
+	if _news.text != text:
+		_news.text = text
+		_seat_words()
 
 
 func countdown(n: int) -> void:
