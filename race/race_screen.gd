@@ -120,6 +120,8 @@ func build() -> void:
 	add_child(_hints)
 	get_viewport().size_changed.connect(_layout)
 	_dress()
+	_card.visible = not Prefs.more_numbers      # no empty box during the countdown
+	_board.visible = false
 
 
 func _exit_tree() -> void:
@@ -277,6 +279,7 @@ func draw_hud(order: Array, i: int, me: Dictionary) -> void:
 			_clock.text = "last %s" % Game.fmt_time(last) if last < INF else ""
 			_mid.text = "lap %d" % (int(me["lap"]) + 1)
 	var data: bool = Prefs.more_numbers
+	_card.visible = true
 	_near.visible = _near.text != "" and not data      # the live order says it there
 	_day.text = g._daily_text.replace("today's best", "today") if data else g._daily_text
 	_day.visible = _day.text != ""
