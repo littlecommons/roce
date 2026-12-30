@@ -5,7 +5,8 @@ extends RefCounted
 
 const R := preload("res://ui/roce.gd")
 const NAMES := preload("res://ui/username_screen.gd")
-const MAIL := "roce@littlecommons.org"
+const MAIL := "hello@littlecommons.org"
+const SUBJECT := "roce, report a player"        # the inbox is shared by all the apps
 
 
 ## A name typed by someone else, as it may appear here: no tag, no line breaks,
@@ -76,10 +77,10 @@ static func _report(host: Node, d: Dictionary, circuit: String, today: bool, shu
 	var r := R.row(pg["body"], 18)
 	var text := letter(d, circuit, today)
 	R.button(r, "write the email", func():
-		OS.shell_open("mailto:%s?subject=%s&body=%s" % [MAIL, "report a player in roce".uri_encode(), text.uri_encode()])
+		OS.shell_open("mailto:%s?subject=%s&body=%s" % [MAIL, SUBJECT.uri_encode(), text.uri_encode()])
 		say["l"].text = "no mail app? copy it and send it to %s your own way." % MAIL, R.SUN, Vector2(260, 88))
 	R.button(r, "copy", func():
-		DisplayServer.clipboard_set("to: %s\n\n%s" % [MAIL, text])
+		DisplayServer.clipboard_set("to: %s\nsubject: %s\n\n%s" % [MAIL, SUBJECT, text])
 		say["l"].text = "copied. paste it into a message to %s." % MAIL, R.NIGHT_UP, Vector2(140, 88))
 	R.button(r, "hide player", func():
 		pg["close"].call()

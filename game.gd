@@ -1084,16 +1084,11 @@ static func race_laps(m: Dictionary) -> int:
 ## the pilot uses the grip mechanic and the racing line; mistake is the base
 ## error rate per second; pace is a low-level handicap that reaches (and is
 ## capped at) 1.0. No level ever gets a speed assist.
-## Levels 11-15 drive the machine-optimized racing PLANS (ai/race_plans.gd
-## and ai/race_lines.gd): the fastest line + wall-press schedule found for each
-## map x ship under the real physics. Each plan carries its own per-level
-## cruise pace (solved ahead of time) so L11..L15 land
-## 20/40/60/80/100% of the way from the rule-based L10 lap to the plan's best,
-## on every track. PLAN_PACE is only the fallback for an uncalibrated plan.
-## Plans that don't beat the rule-based pilot by 0.5% aren't shipped; those
-## combos drive rule-based at every level.
+## Levels 11-15 drive the short lines (ai/race_lines.gd) at the ship's FULL speed,
+## always: top rivals aren't held back, not by pace, form, driver or qualifying.
+## What separates those levels is driving, and only driving: how quick a rival's
+## thumbs are (ai/hands.gd). Its mistakes are real ones and cost what yours cost.
 const PLAN_FIRST := 10                                    # difficulty index of level 11
-const PLAN_PACE := [0.985, 0.989, 0.993, 0.997, 1.000]   # levels 11..15
 
 static func diff_scale(lvl_idx: int = -1) -> Dictionary:
 	if lvl_idx < 0:
@@ -1108,22 +1103,8 @@ static func diff_scale(lvl_idx: int = -1) -> Dictionary:
 		"pace": minf(1.0, 0.90 + 0.025 * lvl),
 		"mistake": maxf(0.0, 0.085 - 0.0095 * lvl),
 		"plan": k >= 0,
-		"plan_k": clampi(k, 0, PLAN_PACE.size() - 1),
-		"plan_pace": float(PLAN_PACE[clampi(k, 0, PLAN_PACE.size() - 1)]) if k >= 0 else 1.0,
+		"plan_k": clampi(k, 0, 4),
 	}
-
-## Plan-mode cruise for one driver: this map x ship's calibrated pace for the
-## level (RacePlans.pace_for — each level an equal step from the rule-based
-## L10 lap to the plan's best), falling back to the generic PLAN_PACE for an
-## uncalibrated plan; then shaded by the driver's roster skill (Vex 1.00 at
-## full, Bolt 0.90 1% off) so the field still spreads. Always <= 1.0.
-static func plan_pace(ds: Dictionary, drv: Dictionary, map_name: String, ship: String) -> float:
-	var base := RaceLines.pace_for(map_name, ship, int(ds.get("plan_k", 0)))
-	if base <= 0.0:
-		base = RacePlans.pace_for(map_name, ship, int(ds.get("plan_k", 0)))
-	if base <= 0.0:
-		base = float(ds["plan_pace"])
-	return minf(1.0, base * (1.0 - 0.10 * (1.0 - float(drv["skill"]))))
 
 ## Per-class AI compensation (indexed by character), applied to the pilot's
 ## effective SKILL — never its speed. Harder ships demand more driver quality,
@@ -1136,8 +1117,10 @@ static func ai_comp(i: int) -> float:
 ## HONEST SPEED POLICY. Every level is LEGAL: the AI's speed comes
 ## from decision quality alone — the racing-line string, wall-rail cornering,
 ## boost extraction and crash discipline — and no multiplier it sees ever
-## exceeds 1.0. (Earlier builds gave levels 11-15 a corner-weighted "OVERDRIVE"
-## speed assist of up to +30%; it was removed because being out-dragged by a
+## exceeds 1.0. On levels 11-15 none is below 1.0 either: there is no hidden brake.
+## Top rivals aren't held back, they drive their ship as fast as it goes and only
+## get it wrong now and then. (Earlier builds gave levels 11-15 a corner-weighted
+## "OVERDRIVE" speed assist of up to +30%; it was removed because being out-dragged by a
 ## ship that can't legally go that fast just isn't fun.)
 
 ## Per-race form SWING by class: the harder ships (RAZOR "tiny window, huge

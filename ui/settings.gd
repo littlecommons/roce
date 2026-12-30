@@ -6,10 +6,11 @@ const P := preload("res://ui/pieces.gd")
 const NAMES := preload("res://ui/username_screen.gd")
 const TELEMETRY := preload("res://race/telemetry.gd")
 const SITE := "https://littlecommons.org"
-const MAIL := "roce@littlecommons.org"
+const MAIL := "hello@littlecommons.org"        # shared by all the apps: "roce" goes first in the subject
+const PRIVACY := "privacy@littlecommons.org"
 const FAMILY := [
 	["demora", "demora"], ["ladera", "ladera"], ["dian", "dian"], ["abcdash", "abcdash"], ["dot remote", "dot-remote"],
-	["so la", "so-la"]]
+	["so la", "so-la"], ["pinza", "pinza"]]
 
 
 ## `back` is for a race on hold: it runs when you return there. Nothing here then
@@ -85,7 +86,7 @@ static func open(host: Node, back := Callable()) -> void:
 	var more := R.row(all, 14)
 	for w in [["help", "/roce/support.html"], ["privacy", "/roce/privacy.html"]]:
 		R.grow(R.button(more, w[0], func(): OS.shell_open(SITE + w[1]), R.NIGHT_UP, Vector2(150, R.TOUCH)))
-	R.grow(R.button(more, "write to us", func(): OS.shell_open("mailto:" + MAIL), R.NIGHT_UP, Vector2(150, R.TOUCH)))
+	R.grow(R.button(more, "write to us", func(): OS.shell_open("mailto:%s?subject=roce" % MAIL), R.NIGHT_UP, Vector2(150, R.TOUCH)))
 
 	_family(all)
 
@@ -106,7 +107,7 @@ static func _family(v: Node) -> void:
 	apps.add_theme_constant_override("v_separation", 14)
 	f.add_child(apps)
 	for a in FAMILY:
-		var b := R.button(apps, "", func(): OS.shell_open("https://littlecommons.org/%s/" % a[1]), R.CREAM, Vector2(145, 168))
+		var b := R.button(apps, "", func(): OS.shell_open("https://littlecommons.org/%s/" % a[1]), R.CREAM, Vector2(128, 168))   # all seven in one row
 		b.tooltip_text = a[0]
 		R.grow(b)
 		var c := R.col(b, 6)
@@ -163,7 +164,7 @@ static func _erase(host: Node) -> void:
 	var pg := R.over(host, "erase everything?")
 	R.words(pg["body"], "your laps, records, ships, medals, stars and seasons on this device go away, and you get a new name. this cannot be undone.", R.T_BIG, R.CREAM)
 	if Prefs.online_id != "":
-		R.words(pg["body"], "best times you shared stay online. to have them removed, copy your id first and send it to %s. erasing forgets it." % MAIL, R.T_BODY, R.CREAM)
+		R.words(pg["body"], "best times you shared stay online. to have them removed, copy your id first and send it to %s with the subject \"roce, remove my times\". erasing forgets it." % PRIVACY, R.T_BODY, R.CREAM)
 		_my_id(pg["body"])
 	var r := R.row(pg["body"], 18)
 	R.button(r, "keep everything", pg["close"], R.SUN, Vector2(280, 88))

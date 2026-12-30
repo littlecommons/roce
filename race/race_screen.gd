@@ -406,14 +406,16 @@ func _lap_news(me: Dictionary) -> void:
 	_laps_seen = laps.size()
 	var t := float(laps[-1])
 	var s := Game.fmt_time(t)
-	match int(g._lap_flash_tier):
-		Game.TIER_GOLD, Game.TIER_SILVER:
-			say("%s, your best here" % s, R.SUN, 2.8)
-		Game.TIER_PURPLE:
-			say("%s, fastest of all" % s if kind != "trial" else "%s, best of today" % s, R.TEAL_TEXT, 2.8)
-		_:
-			var off := t - float(g._rec["best_lap"])
-			say("%s, %.3f off your best" % [s, off] if off > 0.0005 and off < 60.0 else s)
+	var tier := int(g._lap_flash_tier)
+	if tier in [Game.TIER_GOLD, Game.TIER_SILVER]:
+		say("%s, your best here" % s, R.SUN, 2.8)
+	elif g._lap_is_today:                # it beat the time on the card, whoever had it
+		say("%s, best of today" % s, R.TEAL_TEXT, 2.8)
+	elif tier == Game.TIER_PURPLE and kind != "trial":
+		say("%s, fastest lap so far" % s, R.TEAL_TEXT, 2.8)
+	else:                                # alone on the road, purple is only "since you started"
+		var off := t - float(g._rec["best_lap"])
+		say("%s, %.3f off your best" % [s, off] if off > 0.0005 and off < 60.0 else s)
 
 
 func _teach(me: Dictionary) -> void:

@@ -1,10 +1,10 @@
 # roce
 
-A racing game where the walls make you faster. For iPhone, by [little commons](https://littlecommons.org), built with [Godot](https://godotengine.org). No ads, no purchases and no sign-up, and it can be played without internet.
+A racing game where the walls make you faster. For iPhone and iPad, by [little commons](https://littlecommons.org), built with [Godot](https://godotengine.org). No ads, no purchases and no sign-up, and it can be played without internet.
 
 roce is Spanish for a light touch. Brush a wall with the smooth side of your ship and you speed up. Touch it with the part that has teeth and you crash. The smooth part shrinks while you ride. Hold the left or right side of the screen to turn, and both to brake. You always go forward.
 
-There are arcade races with bumps and power-ups, plain races, qualifying, time trials, seasons and cups, on 24 circuits with seven ships. Rivals follow the same rules as you at every level, with no hidden speed: the higher levels drive better.
+There are arcade races with bumps and power-ups, plain races, qualifying, time trials, seasons and cups, on 24 circuits with seven ships. Rivals follow the same rules as you at every level, with no hidden speed. The higher levels drive better, and the top five are never held back: they go flat out and make real mistakes, fewer the higher you go.
 
 ## Run it
 
@@ -46,7 +46,7 @@ Races with friends use the same Wi-Fi, without any server.
 | `player/` | Your ship: steering, walls and speed. |
 | `race/` | Races, qualifying and time trials, and what is drawn over them. |
 | `arcade/` | Arcade mode: its own rules, power-ups, rivals, stars and trails. |
-| `ai/` | The rivals. `pilot.gd` drives. `race_lines.gd` and `race_plans.gd` hold the lines for levels 11 to 15, worked out ahead of time. |
+| `ai/` | The rivals. `pilot.gd` drives. `race_lines.gd` and `race_plans.gd` hold the lines for levels 11 to 15, worked out ahead of time, and `hands.gd` steers like a player's thumbs there. |
 | `track/` | Turns a circuit's points into a road with walls. |
 | `ui/` | The menus. `roce.gd` has every color, type size and button. |
 | `core/` | Settings, sound, races over Wi-Fi and best times online. |

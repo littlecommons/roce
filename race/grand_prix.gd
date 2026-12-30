@@ -119,6 +119,7 @@ var screen
 var _daily_text := ""          # only on today's circuit, and only once we know
 var _daily_known := false
 var _daily_best := INF         # the time shown on that line (for live updates)
+var _lap_is_today := false     # your last lap beat that time
 var _daily_cb: Callable
 var _toast_t := 0.0
 var _prev_place := 0           # for the overtake chirp
@@ -864,6 +865,7 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 	if legal:
 		_board_insert(String(r["name"]) if not r["is_player"] else "YOU", t, ci)
 	if r["is_player"]:
+		_lap_is_today = false
 		var tier := Game.TIER_NONE
 		if legal:
 			if t < float(_rec["any_best_lap"]):
@@ -887,6 +889,7 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 		# cups, TT, even LAN — same legality rule as everything else.
 		if legal:
 			Game.maybe_submit_daily(map_name, t, ci)
+			_lap_is_today = _daily_known and _is_daily() and t < _daily_best
 			# Live line update, same as the WR label — no need to leave the
 			# race to see your own daily best on the board.
 			if _daily_known and t < _daily_best:

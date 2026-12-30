@@ -7,8 +7,8 @@ extends RefCounted
 ## qualifying never predicted the race. This runs each AI's quali laps FOR
 ## REAL: the same decision model as ai/pilot.gd (same driver skill/aggression/
 ## consistency, same event form, same ship envelope, same difficulty scale,
-## same optimized plans on levels 11-15) stepped at 60 Hz through a corridor approximation of
-## the actual track. Grid order and gaps therefore carry exactly the signal
+## same lines and hands on levels 11-15) stepped at 60 Hz through a corridor
+## approximation of the actual track. Grid order and gaps therefore carry exactly the signal
 ## the race will express — a driver on a good day qualifies AND races well.
 ##
 ## The corridor model (walls as a hard lat clamp around the centerline) is the
@@ -31,7 +31,7 @@ const WALL_RESTITUTION := 0.45
 const WALL_FRICTION := 0.06
 const LOCK_T := 3.0
 const DT := 1.0 / 60.0
-const RADIUS := 17.0
+const RADIUS := 18.0       # as the player's
 const ZONES := 4
 
 const R_MIN := 520.0        # min flat-out line radius (~ v_top^2 / ACCEL)
@@ -111,9 +111,10 @@ static func racing_line(pts: PackedVector2Array, normals: PackedVector2Array,
 ## Simulate a full AI qualifying session on `map` (a Game.MAPS entry).
 ## Returns one row per AI driver id 1..7:
 ##   {id, time (best lap, INF if none), zones: [4 best splits], laps: Array}
+## `quick` tries hands this quick instead of the level's.
 ## Deterministic for a given (event forms, seed) so re-entering the screen
 ## can't reroll the session.
-static func run(map: Dictionary, chars: Array, laps_n: int, seed_base: int) -> Array:
+static func run(map: Dictionary, chars: Array, laps_n: int, seed_base: int, quick := 0.0) -> Array:
 	var pts: PackedVector2Array = Game.gen_centerline(map["wp"])
 	var n := pts.size()
 	var hw := float(map["hw"])
@@ -151,20 +152,13 @@ static func run(map: Dictionary, chars: Array, laps_n: int, seed_base: int) -> A
 		var res := {}
 		if on_line:
 			res = _run_line(pts, normals, hw, ch, form,
-				Game.plan_pace(ds, drv, String(map["name"]), String(ch["name"])),
+				Hands.seconds_for(String(map["name"]), String(ch["name"]), int(ds["plan_k"]), float(drv["skill"])) \
+					if quick <= 0.0 else quick * Hands.fit(String(ch["name"]), float(drv["skill"])),
 				laps_n, seed_base + did * 7919, line_lat, line_nose)
 		else:
 			res = _run_driver(pts, normals, facs, rline, hw, ch,
 				drv, ds, form, int(chars[did]), laps_n,
 				seed_base + did * 7919, plan, String(map["name"]))
-		if on_line or plan.size() == n:
-			# Level paces are solved in the real game; this corridor model can rate a
-			# held-back line slower than level 10's own driving (Lance, Hive, level 11).
-			# A higher level never qualifies worse than that: keep the better run.
-			var rule := _run_driver(pts, normals, facs, rline, hw, ch,
-				drv, ds, form, int(chars[did]), laps_n, seed_base + did * 7919)
-			if float(rule["time"]) < float(res["time"]):
-				res = rule
 		out.append(res)
 	return out
 
@@ -188,7 +182,8 @@ static func _run_driver(pts: PackedVector2Array, normals: PackedVector2Array,
 	# Levels 11-15: the optimized plan (see pilot.gd _plan_steer).
 	var plan_on := plan.size() == n
 	if plan_on:
-		pace = Game.plan_pace(ds, drv, map_name, String(ch["name"]))
+		pace = 1.0
+	var hands := Hands.new(Hands.seconds_for(map_name, String(ch["name"]), int(ds["plan_k"]), float(drv["skill"])), rng)
 	var armed := true
 	var plan_press := false
 	var grip_use := clampf(0.35 + 0.65 * skill, 0.0, 1.0)
@@ -323,9 +318,8 @@ static func _run_driver(pts: PackedVector2Array, normals: PackedVector2Array,
 			press = plan_press
 			var pdes := atan2(pts[pti].y + normals[pti].y * tlat - y,
 				pts[pti].x + normals[pti].x * tlat - x)
-			if mk_t > 0.0:
-				pdes += mk_steer
-			heading += clampf(wrapf(pdes - heading, -PI, PI), -TURN * DT, TURN * DT)
+			hands.day = form
+			heading += hands.steer(wrapf(pdes - heading, -PI, PI), DT)
 		else:
 			var cool_scale := clampf(60.0 / decay, 0.5, 1.0)
 			cool = maxf(cool - DT, 0.0)
@@ -401,7 +395,7 @@ static func _run_driver(pts: PackedVector2Array, normals: PackedVector2Array,
 
 		# throttle — elite never lifts (wall catches are green); novices brake.
 		# Pace x form capped at 1.0, exactly as in pilot.gd.
-		var tgt := (base + boost) * minf(1.0, pace * form)
+		var tgt := (base + boost) * (1.0 if plan_on else minf(1.0, pace * form))
 		if not plan_on and elite < 0.99 and fmin < 0.98:
 			var margin2 := lerpf(0.90, 1.06, skill)
 			var vmax := 650.0 * fmin * fmin * TURN * margin2
@@ -488,7 +482,7 @@ static func _run_driver(pts: PackedVector2Array, normals: PackedVector2Array,
 					zones[zone] = zt
 			zone = zn
 			zone_start = t
-		if prev_s > 0.7 and s < 0.3:
+		if prev_s > 0.7 and s < 0.3 and (lap_start < 0.0 or t - lap_start > 3.0):   # not a bounce over the line
 			if lap_start >= 0.0:
 				laps.append((t - lap_start) * QUALI_CAL)
 			lap_start = t
@@ -504,10 +498,11 @@ static func _run_driver(pts: PackedVector2Array, normals: PackedVector2Array,
 ## Qualifying laps for a rival on a recorded line. Same driving as ai/pilot.gd
 ## (LineSteer), and walls as the game has them: sliding costs no speed.
 static func _run_line(pts: PackedVector2Array, normals: PackedVector2Array, hw: float,
-		ch: Dictionary, event_form: float, pace: float, laps_n: int, rng_seed: int,
+		ch: Dictionary, event_form: float, quick: float, laps_n: int, rng_seed: int,
 		lat: PackedFloat32Array, nose: PackedFloat32Array) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = rng_seed
+	var hands := Hands.new(quick, rng)
 	var n := pts.size()
 	var lim := hw - RADIUS
 	var base := float(ch["base"])
@@ -533,10 +528,10 @@ static func _run_line(pts: PackedVector2Array, normals: PackedVector2Array, hw: 
 		if form_t <= 0.0:
 			form_t = rng.randf_range(7.0, 14.0)
 			form = clampf(form + rng.randfn(0.0, 0.012), event_form - 0.05, event_form + 0.04)
-		var want := LineSteer.aim(pos, idx, pts, normals, lim, lat, nose, grip, lock)
-		heading += clampf(wrapf(want - heading, -PI, PI), -TURN * DT, TURN * DT)
-		vel = vel.move_toward(Vector2.from_angle(heading) * (base + boost) * pace * minf(1.0, form * LineSteer.DAY),
-			ACCEL * DT)
+		hands.day = form
+		var want := LineSteer.aim(pos, idx, pts, normals, lim, lat, nose, grip, lock, 0.0, hands.care())
+		heading += hands.steer(wrapf(want - heading, -PI, PI), DT)
+		vel = vel.move_toward(Vector2.from_angle(heading) * (base + boost), ACCEL * DT)
 		var step := vel.length() * DT
 		var from := pos
 		pos += vel * DT
@@ -575,7 +570,7 @@ static func _run_line(pts: PackedVector2Array, normals: PackedVector2Array, hw: 
 				zones[zone] = minf(float(zones[zone]), t - zone_start)
 			zone = zn
 			zone_start = t
-		if prev_s > 0.7 and s < 0.3:
+		if prev_s > 0.7 and s < 0.3 and (lap_start < 0.0 or t - lap_start > 3.0):   # not a bounce over the line
 			if lap_start >= 0.0:
 				laps.append((t - lap_start) * QUALI_CAL)
 			lap_start = t
@@ -590,7 +585,9 @@ static func _near(pts: PackedVector2Array, idx: int, pos: Vector2) -> int:
 	var n := pts.size()
 	var best := idx
 	var bd := INF
-	for k in range(-4, 30):
+	# A step is half a road point at most. Looking further ahead would let a car that
+	# runs wide jump to another part of the road close by (Talon).
+	for k in range(-4, 7):
 		var i := (idx + k + n) % n
 		var d := pos.distance_squared_to(pts[i])
 		if d < bd:

@@ -33,7 +33,7 @@ const WALL_FRICTION := 0.06
 const CRASH_BOOST_KEEP := 0.0
 const GRIP_LOCK_TIME := 3.0
 
-# --- Plan follower (levels 11-15) ---
+# --- Plan follower (levels 11-15, only where a circuit has no line) ---
 const PLAN_HOVER := 6.0    # px off the wall while the gauge recovers
 const PLAN_REL := 0.12     # release a pressed wall at this gauge level...
 const PLAN_REARM := 0.10   # ...re-arm this much higher
@@ -88,7 +88,7 @@ var _rline: PackedFloat32Array   # racing-line lat offsets (px) from the track
 var _rlim := 80.0                # corridor half-width the line was solved for
 var _n := 0
 var _hw := 100.0
-var _radius := 17.0
+var _radius := 18.0       # as the player's
 var _idx := 0
 var _seek_side := 0.0      # ±1 while hunting/holding a wall, 0 = ride the line
 var _press := false        # true = pressing the wall, false = hovering off it
@@ -109,6 +109,7 @@ var _plan_on := false
 var _line_lat := PackedFloat32Array()   # recorded line: where to be (ai/race_lines.gd)
 var _line_nose := PackedFloat32Array()  # ...and which way to point
 var _line_on := false
+var hands: Hands           # levels 11-15 only
 var _plan_press := false
 var _armed := true
 
@@ -171,22 +172,23 @@ func setup(track, ch: Dictionary, drv: Dictionary, ds: Dictionary) -> void:
 	# corridor (see ai/quali_sim.gd). Free-running pilots steer along it.
 	_rline = track.get_racing_line(_radius + 2.0)
 	_rlim = _hw - (_radius + 2.0)
-	# Levels 11-15: drive this map x ship's machine-optimized plan.
+	# Levels 11-15: the short line for this circuit and ship, at the ship's full
+	# speed, with hands as quick as the level's (ai/hands.gd).
 	_plan_on = false
 	_line_on = false
+	hands = null
 	if bool(ds.get("plan", false)):
 		var map_name := String(Game.current_map()["name"])
-		_line_lat = RaceLines.lat_for(map_name, String(ch["name"]), _n)
-		_line_nose = RaceLines.nose_for(map_name, String(ch["name"]), _n)
+		var ship := String(ch["name"])
+		_line_lat = RaceLines.lat_for(map_name, ship, _n)
+		_line_nose = RaceLines.nose_for(map_name, ship, _n)
 		_line_on = _line_lat.size() == _n and _line_nose.size() == _n
-		if _line_on:
-			pace = Game.plan_pace(ds, drv, map_name, String(ch["name"]))
-	if bool(ds.get("plan", false)) and not _line_on:
-		var map_name := String(Game.current_map()["name"])
-		_plan = RacePlans.lat_for(map_name, String(ch["name"]), _n)
-		_plan_on = _plan.size() == _n
-		if _plan_on:
-			pace = Game.plan_pace(ds, drv, map_name, String(ch["name"]))
+		if not _line_on:
+			_plan = RacePlans.lat_for(map_name, ship, _n)
+			_plan_on = _plan.size() == _n
+		if _line_on or _plan_on:
+			pace = 1.0
+			hands = Hands.new(Hands.seconds_for(map_name, ship, int(ds["plan_k"]), float(drv["skill"])), rng)
 
 	rng.randomize()
 	_form = 1.0 + rng.randfn(0.0, 0.02 * form_swing)   # today's form: qualifies the whole race
@@ -238,10 +240,8 @@ func _physics_process(delta: float) -> void:
 
 	if _line_on:
 		var want := LineSteer.aim(global_position, _idx, _pts, _normals, _hw - _radius,
-			_line_lat, _line_nose, grip, grip_lock)
-		if _mistake_t > 0.0:
-			want += _mistake_steer
-		heading += clampf(wrapf(want - heading, -PI, PI), -TURN_SPEED * delta, TURN_SPEED * delta)
+			_line_lat, _line_nose, grip, grip_lock, 0.0, hands.care())
+		heading += hands.steer(wrapf(want - heading, -PI, PI), delta)
 	elif _plan_on:
 		_plan_steer(spd, delta)
 	else:
@@ -353,8 +353,9 @@ func _physics_process(delta: float) -> void:
 	# Pace and form can only HOLD the AI back: a good day means it drives at
 	# its ship's true limit, never past it.
 	var pace_mult := minf(1.0, pace * _form * event_form)
-	if _line_on:   # a very good day reaches the level's pace, never the next level's
-		pace_mult = pace * minf(1.0, _form * event_form * LineSteer.DAY)
+	if hands != null:       # levels 11-15 are never held back: form is in the hands
+		pace_mult = 1.0
+		hands.day = _form * event_form
 	var target_speed := ((base_speed + boost) * pace_mult) * speed_multiplier
 	# ELITE pilots never lift: the racing line is flat-out by construction and
 	# wall catches land on green (real driving: corner speed == straight
@@ -480,11 +481,7 @@ func _plan_steer(spd: float, delta: float) -> void:
 	_seek_side = side if _plan_press else 0.0
 	_press = _plan_press
 	var target: Vector2 = _pts[ti] + _normals[ti] * tlat
-	var desired := (target - global_position).angle()
-	if _mistake_t > 0.0:
-		desired += _mistake_steer
-	var dh := wrapf(desired - heading, -PI, PI)
-	heading += clampf(dh, -TURN_SPEED * delta, TURN_SPEED * delta)
+	heading += hands.steer(wrapf((target - global_position).angle() - heading, -PI, PI), delta)
 
 
 ## How low this driver is willing to run the gauge. Aggressive drivers flirt
