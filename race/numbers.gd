@@ -294,8 +294,9 @@ func _trial_rows() -> void:
 	_foot = "corner %d cost you %.2f last lap" % [g._lap_cost["k"] + 1, g._lap_cost["loss"]] if not g._lap_cost.is_empty() else ""
 
 
-static func signed(v: float) -> String:
-	return ("+%.2f" if v >= 0.005 else ("−%.2f" if v <= -0.005 else "%.2f")) % absf(v)
+static func signed(v: float, places := 2) -> String:
+	var least := 0.5 * pow(10.0, -places)
+	return ("+" if v >= least else ("−" if v <= -least else "")) + String.num(absf(v), places).pad_decimals(places)
 
 
 # --- Opening up --------------------------------------------------------------------
@@ -387,29 +388,34 @@ func _draw_card() -> void:
 		y += 29
 
 
-## Driven: your time and how far off your best there. Still to come: the time to beat.
+## A thin line in the colour you earned, your time under it, and how far off your
+## best there. Still to come: the time to beat.
 func _draw_part(ci: Control, p: Dictionary, z: int, r: Rect2, o: float) -> void:
 	var c := r.get_center().x
 	var y := r.position.y
+	var bar := Rect2(r.position, Vector2(r.size.x, 9))
+	if o > 0.0:                                # a dark edge over the open road
+		ci.draw_style_box(R.flat(Color(R.NIGHT, o), 6), bar.grow(3))
 	if p["t"] < INF:
-		var col: Color = PURPLE if p["how"] == 2 else (TEAL if p["how"] == 1 else SLOW)
-		var ink: Color = R.CREAM if p["how"] == 0 or o >= 0.5 else R.NIGHT
-		ci.draw_style_box(R.flat(Color(col, lerpf(1.0, 0.45, o)), 10), r)
-		var t: float = p["t"]
-		var known := is_finite(p["off"])
-		_text(ci, ("%.3f" if t < 10.0 else "%.2f") % t, c, y + (28 if known else 39), 25, ink, true, 1, o)
-		if known:
-			_text(ci, signed(p["off"]), c, y + 52, 22, ink, true, 1, o)
+		var col: Color = PURPLE if p["how"] == 2 else (TEAL if p["how"] == 1 else SLOW.lightened(0.2))
+		ci.draw_style_box(R.flat(col, 4), bar)
+		_text(ci, _short_time(p["t"]), c, y + 35, 26, R.CREAM, true, 1, o)
+		if is_finite(p["off"]):
+			_text(ci, signed(p["off"], 3), c, y + 59, 22, col if p["how"] > 0 else R.CREAM, false, 1, o)
 		return
-	ci.draw_style_box(R.flat(Color(R.NIGHT_LINE, lerpf(0.75, 0.3, o)), 10), r)
+	ci.draw_style_box(R.flat(R.NIGHT_LINE, 4), bar)
 	if p["run"] > 0.0:
-		ci.draw_style_box(R.flat(Color(SLOW, lerpf(1.0, 0.45, o)), 10), Rect2(r.position, Vector2(maxf(20.0, r.size.x * p["run"]), r.size.y)))
+		ci.draw_style_box(R.flat(R.SOFT, 4), Rect2(bar.position, Vector2(maxf(9.0, bar.size.x * p["run"]), 9)))
 	var tone: Color = R.CREAM if p["run"] > 0.0 else QUIET
 	if p["best"] < INF:
-		_text(ci, "beat", c, y + 26, 22, tone, false, 1, o)
-		_text(ci, ("%.3f" if p["best"] < 10.0 else "%.2f") % p["best"], c, y + 51, 24, tone, false, 1, o)
+		_text(ci, "beat", c, y + 34, 22, tone, false, 1, o)
+		_text(ci, _short_time(p["best"]), c, y + 59, 26, tone, false, 1, o)
 	else:
-		_text(ci, "part %d" % (z + 1), c, y + 38, 22, tone, false, 1, o)
+		_text(ci, "part %d" % (z + 1), c, y + 35, 22, tone, false, 1, o)
+
+
+static func _short_time(t: float) -> String:
+	return ("%.3f" if t < 10.0 else "%.2f") % t
 
 
 ## Everybody, or on a stretch of road that runs under it only the leader and who
