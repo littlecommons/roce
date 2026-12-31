@@ -1111,7 +1111,7 @@ func _daily_line() -> void:
 		_daily_text = "today's best %s, you" % Game.fmt_time(mine)
 		return
 	var first: bool = is_same(next, _daily_rows[0])
-	_daily_text = "%s %s, %s" % ["today's best" if first else "next today", Game.fmt_time(next["time_seconds"]), OTHERS.shown(next.get("player_name", ""))]
+	_daily_text = "%s %s, %s" % ["today's best" if first else "next today", Game.fmt_time(next["time_seconds"]), OTHERS.short(next.get("player_name", ""))]
 
 
 ## Your own best on today's circuit, INF without one.
@@ -1652,7 +1652,7 @@ func _corner_cost(each: PackedFloat32Array, ship: int) -> Dictionary:
 	var out := {}
 	for k in mini(each.size(), best.size()):
 		var loss := each[k] - best[k]
-		if loss < INF and loss >= 0.03 and loss > float(out.get("loss", 0.0)):
+		if loss < INF and loss >= CORNERS.WORTH and loss > float(out.get("loss", 0.0)):
 			out = {"k": k, "loss": loss}
 	return out
 

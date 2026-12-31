@@ -117,7 +117,7 @@ class Close extends Control:
 					if h > t0 - 0.3 and h < t1 + 0.3:
 						hit.append(CORNERS.place(g, h))
 			ways.append({"pts": CORNERS.path(l, maxf(0.0, t0 - 1.0), minf(end, t1 + 1.0)), "wall": on, "hits": hit, "col": q[1],
-				"name": "%s %s" % ["you" if l["mine"] else l["who"], Game.fmt_time(l["time"])], "g": g, "t0": t0, "long": t1 - t0, "ship": l["ship"]})
+				"name": "%s %s" % ["you" if l["mine"] else l["who"], Game.fmt_time(l["time"])], "g": g, "t0": t0, "long": t1 - t0, "dash": q[1] == OTHER})
 			_long = maxf(_long, t1 - t0)
 
 	func _ready() -> void:
@@ -190,7 +190,10 @@ class Close extends Control:
 			draw_polyline(PackedVector2Array([c + v.rotated(2.5) * 13.0, c, c + v.rotated(-2.5) * 13.0]), Color(R.CREAM, 0.4), 4.0, true)
 		for w in [ways[1], ways[0]]:
 			if w["pts"].size() > 1:
-				draw_polyline(_to * w["pts"], w["col"], 3.0, true)
+				if w["dash"]:
+					_dashes(_to * w["pts"], w["col"])
+				else:
+					draw_polyline(_to * w["pts"], w["col"], 3.0, true)
 			for g in w["wall"]:
 				draw_polyline(_to * g, w["col"], 9.0, true)
 			for h in w["hits"]:
@@ -202,7 +205,31 @@ class Close extends Control:
 					var at := _to * CORNERS.place(w["g"], t)
 					draw_circle(at, 14.0, R.NIGHT, true, -1.0, true)
 					draw_circle(at, 11.0, w["col"], true, -1.0, true)
+					if w["dash"]:
+						draw_circle(at, 5.5, R.NIGHT, true, -1.0, true)
 		_foot()
+
+	## 13 on, 9 off, whatever the size of the steps.
+	func _dashes(p: PackedVector2Array, col: Color) -> void:
+		var out := PackedVector2Array()
+		var at := 0.0                    # how far into this dash and its gap
+		for i in range(1, p.size()):
+			var whole := p[i].distance_to(p[i - 1])
+			var gone := 0.0
+			while whole - gone > 0.01:
+				var on := at < 13.0
+				var step := minf(whole - gone, (13.0 if on else 22.0) - at)
+				if on:
+					out.append(p[i - 1].lerp(p[i], gone / whole))
+					out.append(p[i - 1].lerp(p[i], (gone + step) / whole))
+				gone += step
+				at += step
+				if at >= 21.999:
+					at = 0.0
+				elif absf(at - 13.0) < 0.001:
+					at = 13.0
+		if not out.is_empty():
+			draw_multiline(out, col, 3.0, true)
 
 	func _star(at: Vector2) -> void:
 		for k in 3:
@@ -218,7 +245,7 @@ class Close extends Control:
 		draw_style_box(under, Rect2(0, size.y - 48.0, size.x, 48.0))
 		var x := 24.0
 		var known: bool = ways.any(func(w): return not w["wall"].is_empty())
-		var bits: Array = ways.map(func(w): return [w["name"], w["col"], 4.0])
+		var bits: Array = ways.map(func(w): return [w["name"], w["col"], 4.0 if not w["dash"] else 3.0])
 		if known:
 			bits.append(["on the wall", R.CREAM, 9.0])
 		if ways.any(func(w): return not w["hits"].is_empty()):
@@ -228,7 +255,11 @@ class Close extends Control:
 			if x + 34.0 + w > size.x - 10.0:
 				break
 			if q[2] > 0.0:
-				draw_line(Vector2(x, y), Vector2(x + 24, y), q[1], q[2], true)
+				if q[2] == 3.0:
+					draw_line(Vector2(x, y), Vector2(x + 9, y), q[1], 4.0, true)
+					draw_line(Vector2(x + 15, y), Vector2(x + 24, y), q[1], 4.0, true)
+				else:
+					draw_line(Vector2(x, y), Vector2(x + 24, y), q[1], q[2], true)
 			else:
 				_star(Vector2(x + 13, y))
 			draw_string(f, Vector2(x + 34, y + 7), q[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 21, R.CREAM)

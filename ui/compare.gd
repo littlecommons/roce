@@ -68,6 +68,7 @@ func _draw() -> void:
 	top.vertical = tall
 	top.add_theme_constant_override("separation", 12)
 	_in.add_child(top)
+	var acts: Control
 	_lap(top, a, MINE, func(l): a = l)
 	if b.is_empty():
 		if ask_online:
@@ -75,11 +76,10 @@ func _draw() -> void:
 	else:
 		R.label(top, "against", R.T_BODY, R.SOFT).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		_lap(top, b, OTHER, func(l): b = l)
-		var sw := R.col(top, 0)
-		R.choice(sw, ["time", "speed"], int(_speed), func(k):
-			_speed = k == 1
-			_draw(), 108.0, R.CREAM)
-		sw.custom_minimum_size.x = 240
+		acts = R.row(top, 12)
+		R.button(acts, "show time" if _speed else "show speed", func():
+			_speed = not _speed
+			_draw(), R.NIGHT_UP, Vector2(170, R.TOUCH))
 	var mark := -1
 	var d := LAPS.behind(a, b, map) if not b.is_empty() else PackedFloat32Array()
 	if b.is_empty():
@@ -88,11 +88,13 @@ func _draw() -> void:
 		var off := float(a["time"]) - float(b["time"])
 		var it := CORNERS.said(a, b, map)
 		mark = it["k"]
-		var r := R.row(_in, 14)
-		R.words(r, "%s %s" % ["the same time." if absf(off) < 0.0005 else "%.3f s %s." % [absf(off), "slower" if off > 0.0 else "quicker"],
-			it["text"]], R.T_BODY, R.CREAM).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		R.words(_in, "%s %s" % ["the same time." if absf(off) < 0.0005 else "%.3f s %s." % [absf(off), "slower" if off > 0.0 else "quicker"],
+			it["text"]], R.T_BODY, R.CREAM)
 		if mark >= 0:
-			R.button(r, "see corner %d" % (mark + 1), func(): _corner(mark), R.TEAL, Vector2(210, R.TOUCH))
+			R.button(acts, "see corner %d" % (mark + 1), func(): _corner(mark), R.TEAL, Vector2(190, R.TOUCH))
+		if tall:
+			for c in acts.get_children():
+				R.grow(c)
 
 	var two := R.split(_in, 14)
 	var road := Road.new(map, d, mark)
@@ -100,7 +102,7 @@ func _draw() -> void:
 		road.picked = _corner
 	road.custom_minimum_size = Vector2(280, 460 if tall else 180)
 	R.grow(road, true)
-	road.size_flags_stretch_ratio = 0.62
+	road.size_flags_stretch_ratio = 0.72
 	two.add_child(road)
 	var ch := CHART.new()
 	ch.custom_minimum_size = Vector2(300, 460 if tall else 180)
@@ -150,7 +152,7 @@ func _lap(parent: Node, l: Dictionary, col: Color, put: Callable) -> void:
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	R.grow(v)
 	R.label(v, Game.fmt_time(l["time"]), R.T_BODY, R.CREAM, true).add_theme_font_override("font", R.figures(true))
-	R.label(v, l["name"], R.T_SMALL, R.SOFT).clip_text = true
+	R.label(v, String(l["name"]).trim_prefix("your ").replace(" best with ", " best, ").replace("best with ", "best, ") if l["mine"] else l["name"], R.T_SMALL, R.SOFT).clip_text = true
 	var down := P.Glyph.new(func(ci: Control, c: Vector2):
 		ci.draw_polyline(PackedVector2Array([c + Vector2(-9, -4), c + Vector2(0, 5), c + Vector2(9, -4)]), R.SOFT, 4.0, true))
 	down.custom_minimum_size = Vector2(24, 24)

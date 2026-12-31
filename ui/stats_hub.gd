@@ -15,6 +15,8 @@ var _recs: Dictionary = {}
 var _tab := 0
 var _body: Control
 var _more := 0            # which part of a circuit's page
+var _which: Button              # says which laps the page is about
+var _choose := Callable()
 var _daily := true               # progress: one mark a day, not one a lap
 var _ship := -1           # laps of one ship only, -1 = all
 var _kind := 0            # 0 every lap, 1 time trial, 2 races and qualifying
@@ -120,9 +122,11 @@ func _circuit(i: int, tab := 0) -> void:
 	R.button(pg["head"], "drive here", func(): _drive(m), R.SUN, Vector2(180, R.TOUCH))
 	var hold := R.col(pg["body"], 0)
 	var page := {}
-	R.choice(hold, ["best", "corners", "progress", "compare laps", "ships"], tab, func(k):
+	var tabs := R.choice(hold, ["best", "corners", "progress", "compare laps", "ships"], tab, func(k):
 		_more = k
-		page["draw"].call(), 150.0)
+		page["draw"].call(), 130.0)
+	_which = R.button(tabs[0].get_parent(), "", func(): _choose.call(), R.NIGHT, Vector2(150, R.TOUCH))
+	_which.name = "Which"
 	_more = tab
 	_ship = -1
 	_kind = 0
@@ -130,6 +134,7 @@ func _circuit(i: int, tab := 0) -> void:
 	R.grow(body, true)
 	page["draw"] = func():
 		R.clear(body)
+		_which.visible = false
 		[_best, _corners, _progress, _compare, _by_ship][_more].call(body, m, _recs[m["name"]], page["draw"])
 	page["draw"].call()
 
@@ -203,24 +208,17 @@ func _progress(body: Node, _m: Dictionary, rec: Dictionary, again: Callable) -> 
 			ships.append(int(h["c"]))
 	ships.sort()
 	var races: int = all.reduce(func(n, h): return n + int(int(h.get("m", 1)) != Game.TIME_TRIAL), 0)
-	var pick := HFlowContainer.new()
-	pick.add_theme_constant_override("h_separation", 30)
-	pick.add_theme_constant_override("v_separation", 10)
-	body.add_child(pick)
-	if ships.size() > 1:
-		R.choice(_kept_together(pick), ["every ship"] + ships.map(func(c): return P.ship_name(c)), ships.find(_ship) + 1, func(k):
-			_ship = -1 if k == 0 else ships[k - 1]
-			again.call(), 104.0, R.CREAM)
-	if races > 0 and races < all.size():
-		R.choice(_kept_together(pick), ["all", "time trial", "races"], _kind, func(k):
-			_kind = k
-			again.call(), 104.0, R.CREAM)
 	var h := all.filter(func(e): return (_ship < 0 or int(e["c"]) == _ship) and (_kind == 0 or (int(e.get("m", 1)) == Game.TIME_TRIAL) == (_kind == 1)))
 	var days := by_day(h)
+	var sets: Array = []
+	if ships.size() > 1:
+		sets.append(["ship", ["every ship"] + ships.map(func(c): return P.ship_name(c)), ships.find(_ship) + 1, func(k): _ship = -1 if k == 0 else ships[k - 1]])
+	if races > 0 and races < all.size():
+		sets.append(["laps", ["all laps", "time trial", "races"], _kind, func(k): _kind = k])
+	if by_day(all).size() >= 3:
+		sets.append(["show", ["day by day", "every lap"], int(not _daily), func(k): _daily = k == 0])
+	_offer(", ".join(([sets[0][1][sets[0][2]]] if ships.size() > 1 else []) + (["all laps", "time trial", "races"].slice(_kind, _kind + 1) if races > 0 and races < all.size() else [])), sets, again)
 	if days.size() >= 3:
-		R.choice(_kept_together(pick), ["day by day", "every lap"], int(not _daily), func(k):
-			_daily = k == 0
-			again.call(), 104.0, R.CREAM)
 		var sure := days.filter(func(d): return d["laps"] >= 3)      # one lap is not "usual"
 		if sure.size() >= 2:
 			var from: Dictionary = sure[0]
@@ -252,7 +250,6 @@ func _progress(body: Node, _m: Dictionary, rec: Dictionary, again: Callable) -> 
 	if h.size() >= 5:
 		o["usual"] = usual(h).x
 		o["usual_label"] = "usually %s" % Game.fmt_time(o["usual"])
-	pick.visible = pick.get_child_count() > 0
 	_chart(body, "line", pts, o)
 
 
@@ -294,17 +291,30 @@ static func day_word(d: int, start := true, short := false) -> String:
 	return "on " + t if start else t
 
 
-func _kept_together(parent: Node) -> VBoxContainer:
-	var v := R.col(parent, 0)
-	var wide := get_viewport_rect().size.x - 2.0 * R.EDGE
-	v.child_entered_tree.connect(func(c: Node):
-		(func():
-			if is_instance_valid(c) and is_instance_valid(v):
-				var w := 0.0
-				for k in c.get_children():
-					w += k.get_combined_minimum_size().x + 10.0
-				v.custom_minimum_size.x = minf(w, wide)).call_deferred())
-	return v
+## What the page shows, on one small button. The choices are a step away.
+func _offer(now: String, sets: Array, again: Callable) -> void:
+	if sets.is_empty():
+		return
+	_which.text = now if now != "" else "day by day" if _daily else "every lap"
+	_which.visible = true
+	_choose = func():
+		var pg := R.over(self, "which laps?", again)
+		for q in sets:
+			var r := R.row(pg["body"], 14)
+			var l := R.label(r, q[0], R.T_BODY, R.SOFT)
+			l.custom_minimum_size.x = 80
+			l.custom_minimum_size.y = R.TOUCH
+			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			l.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			R.grow(R.choice(r, q[1], q[2], q[3], 120.0, R.CREAM)[0].get_parent())
+		R.go(R.row(pg["body"], 0), "show", pg["close"])
+	var sb := R.flat(R.NIGHT, 22, 0)              # it says what's chosen; the tabs are louder
+	sb.set_border_width_all(3)
+	sb.border_color = R.NIGHT_LINE
+	sb.content_margin_left = 20
+	sb.content_margin_right = 20
+	for st in ["normal", "hover"]:
+		_which.add_theme_stylebox_override(st, sb)
 
 
 ## Where are you stuck? What each corner usually costs you, over your last laps.
@@ -324,9 +334,7 @@ func _corners(body: Node, m: Dictionary, rec: Dictionary, again: Callable) -> vo
 				_ship = int(h[i]["c"])
 				break
 	if ships.size() > 1:
-		R.choice(R.col(body, 0), ships.map(func(c): return P.ship_name(c)), ships.find(_ship), func(k):
-			_ship = ships[k]
-			again.call(), 120.0, R.CREAM)
+		_offer(P.ship_name(_ship), [["ship", ships.map(func(c): return P.ship_name(c)), ships.find(_ship), func(k): _ship = ships[k]]], again)
 	var hab := CORNERS.habits(laps, h, _ship, m)
 	var lost: Array = hab["lost"]
 	var order := range(lost.size())

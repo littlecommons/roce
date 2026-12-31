@@ -8,6 +8,7 @@ const C := preload("res://ui/circuits.gd")
 const OTHERS := preload("res://ui/others.gd")
 const LAPS := preload("res://ui/laps.gd")
 const KEEP := LAPS.KEEP
+const FAR := 0.5               # seconds: further ahead than this is no goal for the next lap
 
 var host: Node
 var pg: Dictionary
@@ -162,6 +163,8 @@ func _got(nm: String, data: Array, today := false) -> void:
 			", %.3f behind the first" % (float(data[at]["time_seconds"]) - float(data[0]["time_seconds"])) if at > 0 else ""]
 	if at > 0:
 		_next(data[at - 1], float(data[at]["time_seconds"]), at)
+		if at > (10 if R.tall(_list) else 1):      # further down it would be out of sight
+			_row("%d" % (at + 1), OTHERS.shown(data[at].get("player_name", "")), int(data[at].get("ship_idx", 0)), float(data[at]["time_seconds"]), true)
 	for i in data.size():
 		var d: Dictionary = data[i]
 		var mine := is_mine(d, me)
@@ -194,7 +197,7 @@ func _got(nm: String, data: Array, today := false) -> void:
 ## The one just ahead of you: near enough to catch, and with a lap to chase
 ## where the list has one.
 func _next(d: Dictionary, yours: float, place_: int) -> void:
-	var who := OTHERS.shown(d.get("player_name", "")).strip_edges()
+	var who := OTHERS.short(d.get("player_name", ""))
 	var file := str(d.get("ghost_file", ""))
 	var p := PanelContainer.new()
 	var sb := R.flat(R.NIGHT, 18, 0)
@@ -209,11 +212,28 @@ func _next(d: Dictionary, yours: float, place_: int) -> void:
 	p.name = "Next"
 	_list.add_child(p)
 	var r := R.row(p, 14)
-	R.words(r, "next to beat: %s, %s, %.3f ahead of you." % [who, R.ordinal(place_), yours - float(d["time_seconds"])], R.T_BODY, R.CREAM).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var gap := yours - float(d["time_seconds"])
+	var say := "next to beat: %s, %s, %.3f ahead of you." % [who, R.ordinal(place_), gap]
+	var near := _within_reach(yours) if gap > FAR else ""
+	if near != "":
+		say = "%s then %s, %.3f ahead of you." % [near, who, gap]
+	R.words(r, say, R.T_BODY, R.CREAM).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	if file != "" and file != "<null>" and not _look:
 		R.button(r, "race that lap", func():
 			_who = who
 			_ask(file, false), R.TEAL, Vector2(200, 64), R.T_BODY)
+
+
+## A goal of your own, for when the next one is far away.
+func _within_reach(yours: float) -> String:
+	var rec := Game.load_rec(_name())
+	var best := float(rec["best_lap"])
+	if best < yours - 0.0005:
+		return "first, your own best: %s, %.3f quicker." % [Game.fmt_time(best), yours - best]
+	var parts: float = Array(rec["zone_best"]).reduce(func(n, z): return n + float(z), 0.0)
+	if parts < minf(yours, best) - 0.02:
+		return "first, your best parts in one lap: %s." % Game.fmt_time(parts)
+	return ""
 
 
 func _row(rank: String, who: String, ship: int, t: float, mine: bool) -> HBoxContainer:

@@ -11,6 +11,9 @@ const TELEM := preload("res://race/telemetry.gd")
 const TURN := 0.35             # radians: less than this is a bend you hardly notice
 const NEAR := 4                # road points between two bends that make one corner
 const LEAST := 0.015           # seconds: less than this is not worth a word
+## Less than this isn't worth trying for: a steady driver's laps differ by less in
+## every corner, while most laps people drove had one corner that cost more.
+const WORTH := 0.05
 
 static var _known := {}
 
@@ -205,7 +208,7 @@ static func said(a: Dictionary, b: Dictionary, map: Dictionary) -> Dictionary:
 ## The corner where lap `one` has the most to win: {k, loss, by}, or {}. First
 ## against your own laps with the same ship, because what you have done once you
 ## can do again. Only then against somebody quicker.
-static func most(one: Dictionary, laps: Array, map: Dictionary, least := 0.02) -> Dictionary:
+static func most(one: Dictionary, laps: Array, map: Dictionary, least := WORTH) -> Dictionary:
 	var t := times(one, map)
 	if t.is_empty():
 		return {}

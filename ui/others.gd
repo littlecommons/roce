@@ -20,6 +20,12 @@ static func shown(raw: Variant) -> String:
 	return n if n != "" and NAMES.is_name_clean(n) else "someone"
 
 
+## Short enough to stand inside a sentence.
+static func short(raw: Variant, most := 16) -> String:
+	var n := shown(raw)
+	return n if n.length() <= most else n.left(most - 1).strip_edges() + "…"
+
+
 static func is_hidden(id: Variant) -> bool:
 	return str(id) != "" and Prefs.hidden.has(str(id))
 
