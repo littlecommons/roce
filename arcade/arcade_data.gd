@@ -36,6 +36,10 @@ const ITEM_WHAT := ["",
 	"counts down on the nearest ship. a bump hands it over",
 	"ships close behind you slow down, and you gain a little",
 	"holds you to the nearest wall, smooth side first"]
+## The same in a few words, for the first time you hold one, while you drive.
+const ITEM_SHORT := ["", "spins the next ship", "blocks one hit", "a burst of speed", "ride any wall",
+	"flips the next ship's ring", "leaves a kerb behind you", "gold walls, more speed", "takes a rival's smooth ring",
+	"follow its line", "bump a ship to pass it on", "slows ships behind you", "pulls you to the wall"]
 const ITEM_COL := [Color.WHITE, Color("ef2f6b"), Color("8fb4ff"), Color("ffb81c"), Color("38e0c2"),
 	Color("a77bff"), Color("ff8a3d"), Color("ffdf6b"), Color("7ddc6a"), Color("f7ead2"),
 	Color("ff9fce"), Color("3d9be0"), Color("ff5a4f")]

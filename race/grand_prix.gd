@@ -89,6 +89,7 @@ var sess_zone_id: Array = [-1, -1, -1, -1]  # who holds each session-fastest zon
 var sess_fast_id := -1                 # who holds the session fastest lap
 var p_splits: Array = [-1.0, -1.0, -1.0, -1.0]
 var p_zone_color: Array = [0, 0, 0, 0] # Game.TIER_* of your latest split
+var p_off: Array = [INF, INF, INF, INF] # and how far off your best in that part it was
 var _lap_flash_tier := 0
 var _lap_flash := 0.0
 var _lap_cost := {}             # the corner that cost your last lap most: {k, loss}
@@ -822,6 +823,7 @@ func _on_zone_done(r: Dictionary, z: int, t: float) -> void:
 		elif t < float(p_session_zone[z]):
 			tier = Game.TIER_GREEN
 		p_zone_color[z] = tier
+		p_off[z] = t - float(_rec["zone_best"][z])       # −INF: the first time you drive it
 		p_splits[z] = t
 		p_session_zone[z] = minf(float(p_session_zone[z]), t)
 		if t < float(_rec["zone_best"][z]):
@@ -1249,6 +1251,7 @@ func _restart_time_trial_lap() -> void:
 	_reseed_racer_progress(r)
 	p_splits = [-1.0, -1.0, -1.0, -1.0]
 	p_zone_color = [0, 0, 0, 0]
+	p_off = [INF, INF, INF, INF]
 	_reset_player_lap_capture()
 	for pair in _telems:
 		if pair[1] == player:

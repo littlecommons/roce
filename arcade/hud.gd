@@ -7,6 +7,7 @@ const R := preload("res://ui/roce.gd")
 const FOOT := preload("res://ui/pause_foot.gd")
 
 const HINTS := preload("res://ui/hints.gd")
+const MINIMAP := preload("res://ui/race_minimap.gd")
 
 var race
 var _touch := false
@@ -17,7 +18,11 @@ var _lap: Label
 var _say: Label
 var _count: Label
 var _hints: HINTS
+var _map: MINIMAP
 var _item: Control
+var _what: Label                   # what it does, above it, the first time you hold one
+var _what_for := 0
+var _what_left := 0.0
 var _pop := 0.0
 var _pause_btn: Button
 var _sheet: Control
@@ -53,10 +58,20 @@ func _ready() -> void:
 	_hints.touch = _touch
 	add_child(_hints)
 
+	_map = MINIMAP.new()
+	add_child(_map)
+	_map.setup(race.track)
+	_map.racers = race.ships.map(func(s): return {"node": s, "color": s.tint, "is_player": s == race.you})
+
 	_item = ItemButton.new()
 	_item.hud = self
 	_item.size = Vector2(150, 150)
 	add_child(_item)
+
+	_what = R.label(self, "", R.T_BODY, R.CREAM)
+	_what.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_what.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_edge(_what)
 
 	_pause_btn = R.button(self, "", func(): pause(true), Color(R.NIGHT, 0.85), Vector2(R.TOUCH, R.TOUCH))
 	_pause_btn.focus_mode = Control.FOCUS_NONE
@@ -75,8 +90,8 @@ func _ready() -> void:
 	race.picked.connect(func(_k): _item.pop())
 	race.used.connect(func(k):
 		_hints.done("use")
-		if _hints.now == "item%d" % k:
-			_hints.done(_hints.now))
+		if k == _what_for:
+			_what_left = 0.0)
 	race.nobody.connect(func():
 		say("nobody to hit right now")
 		Prefs.haptic(8))
@@ -106,12 +121,16 @@ func _layout() -> void:
 	_lap.position = Vector2(vs.x * 0.5 - 150, t)
 	_lap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pause_btn.position = Vector2(vs.x - r - R.TOUCH, t)
+	_map.seat(vs.x * 0.5 + 110.0, _pause_btn.position.x, t, vs.x - r)
 	_say.size = Vector2(vs.x, 60)
 	_say.position = Vector2(0, vs.y * 0.2)
 	_count.size = vs
 	var x := l + 70.0 if Prefs.use_left else vs.x - r - 70.0
 	var c := Vector2(x, vs.y * (0.5 if not R.tall(_item) else 0.72))
 	_item.position = c - _item.size * 0.5
+	_what.size = Vector2(230, 70)
+	_what.position = Vector2(l if Prefs.use_left else vs.x - r - 230.0, c.y - 80.0 - 70.0)
+	_what.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if Prefs.use_left else HORIZONTAL_ALIGNMENT_RIGHT
 	race.button_at = c
 	race.button_r = 84.0
 	_hints.seat()
@@ -149,7 +168,20 @@ func _process(dt: float) -> void:
 	_say_left -= dt
 	_say.modulate.a = clampf(_say_left * 3.0, 0.0, 1.0)
 	_item.queue_redraw()
+	_explain(dt)
 	_teach(dt)
+
+
+## A few words above the power-up, the first time you hold that one.
+func _explain(dt: float) -> void:
+	var k: int = race.you.item if not race.ended else D.NONE
+	if k != D.NONE and k != _what_for and not D.hint_seen("item%d" % k):
+		_what_for = k
+		_what_left = 6.0
+		_what.text = D.ITEM_SHORT[k]
+		D.hint_done("item%d" % k)
+	_what_left = _what_left - dt if k == _what_for and k != D.NONE else 0.0
+	_what.visible = _what_left > 0.0
 
 
 func _teach(dt: float) -> void:
@@ -161,7 +193,6 @@ func _teach(dt: float) -> void:
 	if race.going:
 		if race.you.item != D.NONE:
 			_hints.offer("use")
-			_hints.tell("item%d" % race.you.item, "%s: %s" % [D.ITEM_NAME[race.you.item], D.ITEM_WHAT[race.you.item]])
 		if race.clock > 3.0:
 			_hints.offer("wall")
 		if race.clock > 9.0:
@@ -227,6 +258,7 @@ func leave() -> void:
 
 func _on_over(res: Dictionary) -> void:
 	_pause_btn.visible = false
+	_map.visible = false
 	_item.visible = false
 	say("you win!" if res["place"] == 1 else "%s!" % R.ordinal(res["place"]), R.SUN)
 	_say_left = 2.2
