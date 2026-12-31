@@ -18,6 +18,7 @@ const GHOST := preload("res://race/ghost.gd")
 const SCREEN := preload("res://race/race_screen.gd")
 const P := preload("res://ui/pieces.gd")
 const TELEMETRY := preload("res://race/telemetry.gd")
+const CORNERS := preload("res://ui/corners.gd")
 const JUDGE := preload("res://ai/quali_judge.gd")
 
 var _telems: Array = []   # [recorder, node] pairs — player AND AI (race/telemetry.gd)
@@ -90,6 +91,10 @@ var p_splits: Array = [-1.0, -1.0, -1.0, -1.0]
 var p_zone_color: Array = [0, 0, 0, 0] # Game.TIER_* of your latest split
 var _lap_flash_tier := 0
 var _lap_flash := 0.0
+var _lap_cost := {}             # the corner that cost your last lap most: {k, loss}
+var _my_corners := {}           # ship -> your quickest corners in the laps kept before you started
+var _tip := {}                  # what to try next, and the lap it was worked out for
+var _tip_for := INF
 
 # Time-trial ghost (replay of your all-time best lap)
 var _ghost: Node2D
@@ -115,6 +120,7 @@ var _line_i := 0
 
 # The screen on top (numbers, pause, results). Everything visible is in there.
 var screen
+var _today_mine := INF         # your best lap here since you started, if it counts
 var _daily_text := ""          # only on today's circuit, and only once we know
 var _daily_known := false
 var _daily_rows: Array = []    # everyone's times today
@@ -171,6 +177,8 @@ func _ready() -> void:
 	screen.build()
 	_line_i = track.nearest_index(_finish_p)
 	_learn_best()
+	if not _player_entry().is_empty():       # on wi-fi you join a moment later
+		_corner_cost([], int(_player_entry()["char_idx"]))       # reads your kept laps now, not at the line
 	_fetch_daily_best()
 	if _mode == Game.TIME_TRIAL:
 		_build_ghost()
@@ -889,12 +897,15 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 		# cups, TT, even LAN — same legality rule as everything else.
 		if legal:
 			Game.maybe_submit_daily(map_name, t, ci)
+			_today_mine = minf(_today_mine, t)
 			_lap_is_today = _daily_known and _is_daily() and t < _daily_best
 			# Live line update, same as the WR label — no need to leave the
 			# race to see your own daily best on the board.
 			if _daily_known and t < _daily_best:
 				_daily_best = t
 				_daily_text = "today's best %s, you" % Game.fmt_time(t)
+			else:
+				_daily_line()
 		
 		if legal and t < _wr_time:
 			_wr_time = t
@@ -927,10 +938,19 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 				_rec["any_name"] = "YOU"
 				_rec["any_class"] = ci
 				_rec["any_diff"] = Game.difficulty if _mode != Game.TIME_TRIAL else -1
+		_lap_cost = {}
 		# Lap history ring (newest last, capped at 200 for real trend data).
 		var hist: Array = _rec["history"]
 		if legal:
-			hist.append({"t": t, "c": ci, "m": _mode})
+			# The day and each corner's time stay in this file, on this device.
+			# Laps from before version 1.4 have neither, and none is made up.
+			var lap := {"t": t, "c": ci, "m": _mode, "d": int(Time.get_unix_time_from_system())}
+			if absf(_rec_pos.size() / 60.0 - t) < 0.2:
+				var each: PackedFloat32Array = CORNERS.times({"time": t, "pos": _rec_pos}, Game.current_map())
+				if not each.is_empty():
+					lap["k"] = each
+					_lap_cost = _corner_cost(each, ci)
+			hist.append(lap)
 		while hist.size() > 200:
 			hist.remove_at(0)
 		_rec_dirty = true
@@ -1028,6 +1048,7 @@ func _apply_class_switch(next: int) -> void:
 		if r["is_player"]:
 			r["char_idx"] = next
 			r["ship"] = String(Game.char_stats(next)["name"])
+	_corner_cost([], next)
 	# Restart telemetry under the new class so the discarded old-class attempt
 	# cannot leak into the first lap of the newly selected ship.
 	for pair in _telems:
@@ -1072,10 +1093,34 @@ func _fetch_daily_best() -> void:
 			_daily_text = "no time today yet"
 		else:
 			_daily_best = float(data[0].get("time_seconds", INF))
-			_daily_text = "today's best %s, %s" % [Game.fmt_time(_daily_best),
-				"you" if _is_me(data[0]) else OTHERS.shown(data[0].get("player_name", ""))]
+			_daily_line()
 	api.daily_loaded.connect(_daily_cb)
 	_ask_daily()
+
+
+## The time to beat: the one just ahead of you, or today's best while you have none.
+func _daily_line() -> void:
+	if _daily_rows.is_empty() or not _is_daily():
+		return
+	var mine := _today_time()
+	var next := {}
+	for d in _daily_rows:
+		if not _is_me(d) and float(d["time_seconds"]) < mine and (next.is_empty() or mine < INF):
+			next = d
+	if next.is_empty():
+		_daily_text = "today's best %s, you" % Game.fmt_time(mine)
+		return
+	var first: bool = is_same(next, _daily_rows[0])
+	_daily_text = "%s %s, %s" % ["today's best" if first else "next today", Game.fmt_time(next["time_seconds"]), OTHERS.shown(next.get("player_name", ""))]
+
+
+## Your own best on today's circuit, INF without one.
+func _today_time() -> float:
+	var mine := _today_mine
+	for d in _daily_rows:
+		if _is_me(d):
+			mine = minf(mine, float(d["time_seconds"]))
+	return mine
 
 
 func _ask_daily() -> void:
@@ -1597,6 +1642,38 @@ func _pos_series() -> Array:
 	return out
 
 
+## Where this lap lost most against your own quickest corners with that ship.
+func _corner_cost(each: PackedFloat32Array, ship: int) -> Dictionary:
+	if not _my_corners.has(ship):
+		_my_corners[ship] = CORNERS.bests(load("res://ui/laps.gd").yours(map_name, ship), [], ship, Game.current_map())
+	var best: PackedFloat32Array = CORNERS.bests([], _rec["history"], ship, Game.current_map())
+	for k in best.size():
+		best[k] = minf(best[k], _my_corners[ship][k])
+	var out := {}
+	for k in mini(each.size(), best.size()):
+		var loss := each[k] - best[k]
+		if loss < INF and loss >= 0.03 and loss > float(out.get("loss", 0.0)):
+			out = {"k": k, "loss": loss}
+	return out
+
+
+## One thing to try next, from the fastest lap you just drove: {k, loss, by, one},
+## or {} when there is nothing clear to say.
+func tip() -> Dictionary:
+	var now := _session_laps()
+	var mine := now.filter(func(l): return l["mine"])
+	if mine.is_empty():
+		return {}
+	var one: Dictionary = mine[0]
+	if one["time"] != _tip_for:
+		_tip_for = one["time"]
+		var laps: Array = load("res://ui/laps.gd").yours(map_name) + load("res://ui/laps.gd").others(map_name) + now.filter(func(l): return not l["mine"])
+		_tip = CORNERS.most(one, laps, Game.current_map())
+		if not _tip.is_empty():
+			_tip["one"] = one
+	return _tip
+
+
 ## Every racer's fastest lap of this session, in full.
 func _session_laps() -> Array:
 	var out: Array = []
@@ -1618,10 +1695,7 @@ func _session_laps() -> Array:
 func _today_word() -> String:
 	if not _is_daily() or not _daily_known or _daily_rows.is_empty():
 		return ""
-	var mine := session_best
-	for d in _daily_rows:
-		if _is_me(d):
-			mine = minf(mine, float(d["time_seconds"]))
+	var mine := _today_time()
 	if mine == INF:
 		return ""
 	return "%s today" % P.R.ordinal(1 + _daily_rows.filter(func(d): return not _is_me(d) and float(d["time_seconds"]) < mine).size())

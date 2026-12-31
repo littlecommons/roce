@@ -8,11 +8,14 @@ const CHART := preload("res://ui/chart.gd")
 const CUPS := preload("res://ui/cup_hub.gd")
 const LAPS := preload("res://ui/laps.gd")
 const COMPARE := preload("res://ui/compare.gd")
+const CORNERS := preload("res://ui/corners.gd")
+const CORNER := preload("res://ui/corner.gd")
 
 var _recs: Dictionary = {}
 var _tab := 0
 var _body: Control
 var _more := 0            # which part of a circuit's page
+var _daily := true               # progress: one mark a day, not one a lap
 var _ship := -1           # laps of one ship only, -1 = all
 var _kind := 0            # 0 every lap, 1 time trial, 2 races and qualifying
 
@@ -105,7 +108,8 @@ func _pair(r: Node, top: String, under: String, w: float) -> void:
 	v.custom_minimum_size.x = w
 	R.grow(v)
 	R.label(v, top, R.T_BODY, R.CREAM, true).add_theme_font_override("font", R.figures(true))
-	R.label(v, under, R.T_SMALL, R.SOFT).clip_text = true
+	if under != "":
+		R.label(v, under, R.T_SMALL, R.SOFT).clip_text = true
 
 
 func _circuit(i: int, tab := 0) -> void:
@@ -116,7 +120,7 @@ func _circuit(i: int, tab := 0) -> void:
 	R.button(pg["head"], "drive here", func(): _drive(m), R.SUN, Vector2(180, R.TOUCH))
 	var hold := R.col(pg["body"], 0)
 	var page := {}
-	R.choice(hold, ["best", "progress", "compare laps", "ships"], tab, func(k):
+	R.choice(hold, ["best", "corners", "progress", "compare laps", "ships"], tab, func(k):
 		_more = k
 		page["draw"].call(), 150.0)
 	_more = tab
@@ -126,7 +130,7 @@ func _circuit(i: int, tab := 0) -> void:
 	R.grow(body, true)
 	page["draw"] = func():
 		R.clear(body)
-		[_best, _progress, _compare, _by_ship][_more].call(body, m, _recs[m["name"]], page["draw"])
+		[_best, _corners, _progress, _compare, _by_ship][_more].call(body, m, _recs[m["name"]], page["draw"])
 	page["draw"].call()
 
 
@@ -199,27 +203,46 @@ func _progress(body: Node, _m: Dictionary, rec: Dictionary, again: Callable) -> 
 			ships.append(int(h["c"]))
 	ships.sort()
 	var races: int = all.reduce(func(n, h): return n + int(int(h.get("m", 1)) != Game.TIME_TRIAL), 0)
-	if ships.size() > 1 or races > 0 and races < all.size():
-		var pick := HFlowContainer.new()
-		pick.add_theme_constant_override("h_separation", 30)
-		pick.add_theme_constant_override("v_separation", 10)
-		body.add_child(pick)
-		if ships.size() > 1:
-			R.choice(_kept_together(pick), ["every ship"] + ships.map(func(c): return P.ship_name(c)), ships.find(_ship) + 1, func(k):
-				_ship = -1 if k == 0 else ships[k - 1]
-				again.call(), 104.0, R.CREAM)
-		if races > 0 and races < all.size():
-			R.choice(_kept_together(pick), ["all", "time trial", "races"], _kind, func(k):
-				_kind = k
-				again.call(), 104.0, R.CREAM)
+	var pick := HFlowContainer.new()
+	pick.add_theme_constant_override("h_separation", 30)
+	pick.add_theme_constant_override("v_separation", 10)
+	body.add_child(pick)
+	if ships.size() > 1:
+		R.choice(_kept_together(pick), ["every ship"] + ships.map(func(c): return P.ship_name(c)), ships.find(_ship) + 1, func(k):
+			_ship = -1 if k == 0 else ships[k - 1]
+			again.call(), 104.0, R.CREAM)
+	if races > 0 and races < all.size():
+		R.choice(_kept_together(pick), ["all", "time trial", "races"], _kind, func(k):
+			_kind = k
+			again.call(), 104.0, R.CREAM)
 	var h := all.filter(func(e): return (_ship < 0 or int(e["c"]) == _ship) and (_kind == 0 or (int(e.get("m", 1)) == Game.TIME_TRIAL) == (_kind == 1)))
-	if h.size() >= 20:
+	var days := by_day(h)
+	if days.size() >= 3:
+		R.choice(_kept_together(pick), ["day by day", "every lap"], int(not _daily), func(k):
+			_daily = k == 0
+			again.call(), 104.0, R.CREAM)
+		var sure := days.filter(func(d): return d["laps"] >= 3)      # one lap is not "usual"
+		if sure.size() >= 2:
+			var from: Dictionary = sure[0]
+			var to: Dictionary = sure[-1]
+			var gain: float = from["usual"] - to["usual"]
+			R.words(body, "%s your usual lap was %s. %s it was %s%s." % [day_word(from["d"]), Game.fmt_time(from["usual"]), day_word(to["d"]), Game.fmt_time(to["usual"]),
+				"" if absf(gain) < 0.005 else ", %.2f s %s" % [absf(gain), "quicker" if gain > 0 else "slower"]], R.T_BODY, R.CREAM)
+	elif h.size() >= 20:
 		var gain := usual(h.slice(-20, -10)).x - usual(h.slice(-10)).x
 		R.words(body, "your last 10 laps are %s." % ("as quick as the 10 before" if absf(gain) < 0.005 else "%.2f s %s than the 10 before" % [absf(gain), "quicker" if gain > 0 else "slower"]), R.T_BODY, R.CREAM)
+	if _daily and days.size() >= 3:
+		var line := func(what: String) -> Array:
+			return range(days.size()).map(func(i): return {"x": i + 1.0, "y": days[i][what]})
+		_chart(body, "series", [{"label": "best", "color": R.SUN, "pts": line.call("best"), "wide": true}, {"label": "usual", "color": R.SOFT, "pts": line.call("usual")}],
+			{"title": "seconds per lap, day by day", "names": func(k): return day_word(days[k - 1]["d"], false, true), "times": true, "big": "your progress, day by day", "say": func(x):
+				var d: Dictionary = days[clampi(roundi(x) - 1, 0, days.size() - 1)]
+				return "%s:  best %s, usually %s, %s" % [day_word(d["d"], false), Game.fmt_time(d["best"]), Game.fmt_time(d["usual"]), many(d["laps"], "lap")]})
+		return
 	var pts := h.map(func(e): return {"y": float(e["t"]), "color": Game.char_stats(int(e["c"]))["color"],
 		"say": "%s with %s" % [Game.fmt_time(float(e["t"])), P.ship_name(int(e["c"]))]})
 	for i in pts.size():
-		pts[i]["say"] = "lap %d:  %s" % [i + 1, pts[i]["say"]]
+		pts[i]["say"] = "%s:  %s" % ["lap %d" % (i + 1) if not h[i].has("d") else "lap %d, %s" % [i + 1, day_word(day_of(h[i]["d"]), false)], pts[i]["say"]]
 	var o := {"title": "seconds per lap, a dot for each" + ("" if h.size() < 200 else ", your last 200"), "x": "lap", "steps": true, "loose": true,
 		"empty": "no laps here yet" if all.is_empty() else "no laps like that yet", "big": "your progress"}
 	if not h.is_empty():
@@ -229,7 +252,46 @@ func _progress(body: Node, _m: Dictionary, rec: Dictionary, again: Callable) -> 
 	if h.size() >= 5:
 		o["usual"] = usual(h).x
 		o["usual_label"] = "usually %s" % Game.fmt_time(o["usual"])
+	pick.visible = pick.get_child_count() > 0
 	_chart(body, "line", pts, o)
+
+
+# --- Days ---------------------------------------------------------------------------------
+
+## The day a lap was driven, where you are, as a number of days.
+static func day_of(unix: int) -> int:
+	return floori((unix + int(Time.get_time_zone_from_system()["bias"]) * 60) / 86400.0)
+
+
+## Laps that know their day, day by day: [{d, best, usual, laps}], oldest first.
+static func by_day(h: Array) -> Array:
+	var out: Array = []
+	for e in h:
+		if not e.has("d"):
+			continue
+		var d := day_of(int(e["d"]))
+		if out.is_empty() or out[-1]["d"] != d:
+			out.append({"d": d, "t": []})
+		out[-1]["t"].append(float(e["t"]))
+	for q in out:
+		q["t"].sort()
+		q["best"] = q["t"][0]
+		q["usual"] = q["t"][q["t"].size() / 2]
+		q["laps"] = q["t"].size()
+	return out
+
+
+static func day_word(d: int, start := true, short := false) -> String:
+	var ago := day_of(int(Time.get_unix_time_from_system())) - d
+	if ago == 0 or ago == 1 and not short:
+		return "today" if ago == 0 else "yesterday"
+	var q := Time.get_date_dict_from_unix_time(d * 86400)
+	var t := "%d %s" % [q["day"], ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"][int(q["month"]) - 1]]
+	if short:
+		return t.left(t.find(" ") + 4)
+	if q["year"] != Time.get_date_dict_from_system()["year"]:
+		t += " %d" % q["year"]
+	return "on " + t if start else t
 
 
 func _kept_together(parent: Node) -> VBoxContainer:
@@ -243,6 +305,109 @@ func _kept_together(parent: Node) -> VBoxContainer:
 					w += k.get_combined_minimum_size().x + 10.0
 				v.custom_minimum_size.x = minf(w, wide)).call_deferred())
 	return v
+
+
+## Where are you stuck? What each corner usually costs you, over your last laps.
+func _corners(body: Node, m: Dictionary, rec: Dictionary, again: Callable) -> void:
+	var laps := LAPS.yours(m["name"])
+	var h: Array = rec["history"]
+	var ships: Array = []
+	for c in Game.CHARACTERS.size():
+		if CORNERS.kept(h, c, m).size() >= 5:
+			ships.append(c)
+	if ships.is_empty():
+		return _first_corner(body, m, laps, h)
+	if not _ship in ships:                    # the one you drove here last
+		_ship = ships[0]
+		for i in range(h.size() - 1, -1, -1):
+			if int(h[i]["c"]) in ships:
+				_ship = int(h[i]["c"])
+				break
+	if ships.size() > 1:
+		R.choice(R.col(body, 0), ships.map(func(c): return P.ship_name(c)), ships.find(_ship), func(k):
+			_ship = ships[k]
+			again.call(), 120.0, R.CREAM)
+	var hab := CORNERS.habits(laps, h, _ship, m)
+	var lost: Array = hab["lost"]
+	var order := range(lost.size())
+	order.sort_custom(func(a, b): return lost[a] > lost[b])
+	var worst: int = order[0]
+	var two := R.split(body, 14)
+	var road := COMPARE.Road.new(m, PackedFloat32Array(), worst)
+	road.heat = lost
+	road.custom_minimum_size = Vector2(280, 400 if R.tall(body) else 200)
+	R.grow(road, true)
+	two.add_child(road)
+	var v := R.col(two, 10)
+	R.grow(v)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	R.words(v, "in your last %d laps with %s, what you lose to your own quickest time in each corner:" % [hab["laps"], P.ship_name(_ship)], R.T_BODY)
+	for k in order.slice(0, 3):
+		if lost[k] < 0.01:
+			continue
+		var r := R.line(v, func(): _one_corner(m, laps, k), 92, R.NIGHT_UP)
+		_pair(r, "corner %d" % (k + 1), _way_there(CORNERS.kept(h, _ship, m), k), 150)
+		var t := R.label(r, "usually %.2f s" % lost[k], R.T_BODY, R.CREAM, true)
+		t.add_theme_font_override("font", R.figures(true))
+		t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		r.add_child(P.arrow(1.0))
+	road.picked = func(k): _one_corner(m, laps, k)
+
+
+## Getting better there, or stuck? Your last ten laps against the ten before.
+func _way_there(kept: Array, k: int) -> String:
+	if kept.size() < 16:
+		return ""
+	var mid := func(set: Array) -> float:
+		var t := set.map(func(s): return s[k])
+		t.sort()
+		return t[t.size() / 2]
+	var late: Array = kept.slice(-10)
+	var gain: float = mid.call(kept.slice(-20, -10)) - mid.call(late)
+	return "no quicker lately" if absf(gain) < 0.02 else "%.2f s %s than before" % [absf(gain), "quicker" if gain > 0.0 else "slower"]
+
+
+## Not enough laps with corner times yet: the fastest laps kept so far still know
+## where the best one could be better.
+func _first_corner(body: Node, m: Dictionary, laps: Array, h: Array) -> void:
+	var most := 0
+	for c in Game.CHARACTERS.size():
+		most = maxi(most, CORNERS.kept(h, c, m).size())
+	var need := "%s with one ship, and you see here which corners cost you time again and again." % (many(5 - most, "more lap") if most > 0 else "drive five laps")
+	if laps.is_empty():
+		R.words(body, need, R.T_BODY, R.CREAM)
+		return
+	var q := CORNERS.most(laps[0], laps + LAPS.others(m["name"]), m)
+	var two := R.split(body, 14)
+	var road := COMPARE.Road.new(m, PackedFloat32Array(), int(q.get("k", -1)))
+	road.custom_minimum_size = Vector2(280, 400 if R.tall(body) else 200)
+	R.grow(road, true)
+	two.add_child(road)
+	var v := R.col(two, 14)
+	R.grow(v)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	if not q.is_empty():
+		R.words(v, ("your best lap still has time in it. " if q["by"]["mine"] else "") + CORNERS.tip(q) + ".", R.T_BODY, R.CREAM)
+		R.button(v, "see corner %d" % (q["k"] + 1), func(): CORNER.open(self, m, laps[0], q["by"], q["k"]), R.TEAL, Vector2(230, R.TOUCH)).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	else:
+		R.words(v, "no corner stands out in your best lap.", R.T_BODY, R.CREAM)
+	R.words(v, need, R.T_BODY)
+
+
+## Your latest best lap there against whoever did that corner quickest.
+func _one_corner(m: Dictionary, laps: Array, k: int) -> void:
+	var own := laps.filter(func(l): return l["ship"] == _ship)
+	if own.is_empty():
+		own = laps
+	var others := own.slice(1) + LAPS.others(m["name"]) + laps.filter(func(l): return l["ship"] != _ship)
+	if own.is_empty() or others.is_empty():
+		return
+	var one: Dictionary = own[0]
+	var by := {}
+	for l in others:
+		if by.is_empty() or CORNERS.times(l, m)[k] < CORNERS.times(by, m)[k]:
+			by = l
+	CORNER.open(self, m, one, by, k)
 
 
 ## Where do you lose time?

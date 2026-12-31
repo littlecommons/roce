@@ -16,7 +16,7 @@ static func shown(raw: Variant) -> String:
 	for c in str(raw).split("#")[0].left(60):
 		if c.unicode_at(0) >= 32 and c.unicode_at(0) != 127:
 			n += c
-	n = n.strip_edges().left(24)
+	n = n.strip_edges().left(24).strip_edges()
 	return n if n != "" and NAMES.is_name_clean(n) else "someone"
 
 

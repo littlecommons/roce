@@ -8,6 +8,8 @@ const P := preload("res://ui/pieces.gd")
 const FOOT := preload("res://ui/pause_foot.gd")
 const GHOSTS := preload("res://ui/ghosts.gd")
 const COMPARE := preload("res://ui/compare.gd")
+const CORNERS := preload("res://ui/corners.gd")
+const CORNER := preload("res://ui/corner.gd")
 const LAPS := preload("res://ui/laps.gd")
 const TIMES := preload("res://ui/best_times.gd")
 const HINTS := preload("res://ui/hints.gd")
@@ -419,6 +421,9 @@ func _lap_news(me: Dictionary) -> void:
 	else:                                # alone on the road, purple is only "since you started"
 		var off := t - float(g._rec["best_lap"])
 		say("%s, %.3f off your best" % [s, off] if off > 0.0005 and off < 60.0 else s)
+	if kind == "trial" and Prefs.more_numbers and not g._lap_cost.is_empty():
+		news("corner %d: %.2f s off your quickest" % [g._lap_cost["k"] + 1, g._lap_cost["loss"]])
+		g._toast_t = 2.8
 
 
 func _teach(me: Dictionary) -> void:
@@ -505,6 +510,8 @@ func _pause_page() -> void:
 	_sheet = Control.new()
 	add_child(_sheet)
 	var pg := R.page(_sheet, "paused")
+	if not R.tall(_sheet):
+		_try(pg["head"], _sheet, R.NIGHT_UP)
 	if g._is_daily() or kind == "trial":
 		_times(pg["head"], _sheet, R.NIGHT_UP, 260.0)
 	var body: VBoxContainer = pg["body"]
@@ -532,6 +539,8 @@ func _pause_page() -> void:
 				if is_instance_valid(gh):
 					gh.text = _ghost_word()))
 	R.gap(body, 0)
+	if R.tall(_sheet):
+		_try(body, _sheet, R.NIGHT_UP)
 	FOOT.add(body, _sheet, _dress)
 	if not touch:
 		go.grab_focus()
@@ -542,6 +551,18 @@ func _times(parent: Node, on: Control, bg: Color, w: float) -> Button:
 	var word: String = g._today_word()
 	return R.button(parent, "today's times" if g._is_daily() and word == "" else ("%s, see all" % word if word != "" else "best times"), func():
 		TIMES.open(on, Game.selected_map, Callable(), g._is_daily(), true), bg, Vector2(w, R.TOUCH))
+
+
+## One thing to try next, and one tap to see it.
+func _try(parent: Node, on: Control, bg: Color) -> void:
+	var q: Dictionary = g.tip()
+	if q.is_empty():
+		return
+	if results_on:
+		R.gap(parent, 6)
+	var b := R.button(parent, CORNERS.tip(q), func(): CORNER.open(on, Game.current_map(), q["one"], q["by"], q["k"]), bg, Vector2(0, R.TOUCH), R.T_BODY)
+	b.name = "Tip"
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if results_on else Control.SIZE_SHRINK_CENTER
 
 
 func _ghost_word() -> String:
@@ -654,6 +675,7 @@ func results() -> void:
 		var l := R.label(left, t, R.T_BODY, _ink)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.custom_minimum_size.x = 200
+	_try(left, _sheet, R.NIGHT_UP if bg == R.NIGHT else bg.lerp(R.NIGHT, 0.14))
 
 	var right := R.col(box, 6)
 	right.size_flags_vertical = Control.SIZE_EXPAND_FILL

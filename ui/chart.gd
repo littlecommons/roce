@@ -10,8 +10,9 @@ extends Control
 ##   "gap"    {pts: [{x, y}]} seconds behind (above the line) or ahead (below).
 ##   "bars"   {label, value, color}
 ##
-## Shared options: title, empty, suffix, x ("parts" of a lap, or a word such as
-## "lap"), parts (a word under each part), whole (only whole numbers), places
+## Shared options: title, empty, suffix, x (a word such as "lap"), names
+## (a word for each, instead of its number), corners (from
+## ui/corners.gd: the width is one lap, marked with them), whole (only whole numbers), times (seconds), places
 ## (1st on top), ends (each line's name stands at its end), say (words for what
 ## is under the finger, instead of the usual ones), big (title over the whole screen).
 
@@ -145,6 +146,8 @@ func _tick(v: float) -> String:
 		return R.ordinal(int(v))
 	if mode == "gap":
 		return "0" if absf(v) < 0.0005 else signed(v, 2 if absf(v - snappedf(v, 0.01)) < 0.0005 else 3)
+	if _o.get("times", false):
+		return "%.2f" % v if _y.y - _y.x < 1.0 else "%.1f" % v
 	if absf(v) >= 100.0 or absf(v - round(v)) < 0.0005 and (_y.y - _y.x > 3.0 or _o.get("whole", false)):
 		return "%d" % int(round(v))
 	return ("%.1f" if _y.y - _y.x > 0.6 else "%.2f") % v
@@ -263,7 +266,7 @@ func _scale() -> void:
 			for p in s["pts"]:
 				_x = Vector2(minf(_x.x, p["x"]), maxf(_x.y, p["x"]))
 				all.append(float(p["y"]))
-		if _o.get("x", "") == "parts":
+		if _o.has("corners"):
 			_x = Vector2(0, 1)
 	var lo: float = all.min()
 	var hi: float = all.max()
@@ -273,7 +276,7 @@ func _scale() -> void:
 	if mode == "gap":
 		lo = minf(lo, 0.0)
 		hi = maxf(hi, 0.0)
-	var least := 3.0 if _o.get("whole", false) else (0.06 if mode == "gap" else (0.12 if mode == "line" else 1.0))
+	var least := 3.0 if _o.get("whole", false) else (0.06 if mode == "gap" else (0.12 if mode == "line" or _o.get("times", false) else 1.0))
 	if hi - lo < least:
 		var c := (hi + lo) * 0.5
 		if mode == "gap":
@@ -287,21 +290,22 @@ func _scale() -> void:
 
 
 func _below(f: Font, low: float, right: float) -> void:
-	var what := String(_o.get("x", "lap"))
-	if what == "parts":
-		for z in 5:
-			var x := _px(z * 0.25)
-			if x >= _left - 1.0 and x <= right + 1.0:
-				draw_line(Vector2(x, _top), Vector2(x, low), Color(R.CREAM, 0.16), 2.0)
-			if z < 4:
-				var a := maxf(_left, x)
-				var b := minf(right, _px((z + 1) * 0.25))
-				var t := "part %d" % (z + 1)
-				var more := t + "   " + String(_o["parts"][z]) if _o.has("parts") else t
-				if b - a > _long(f, more) + 8.0:
-					t = more
-				if b - a > _long(f, t):
-					_word(f, Vector2(a, size.y - 13), t, R.SOFT, HORIZONTAL_ALIGNMENT_CENTER, b - a)
+	if _o.has("corners"):
+		var all: Array = _o["corners"]
+		var free := _left - 6.0
+		for k in all.size():
+			var x := _px(all[k]["to"])
+			if k < all.size() - 1 and x > _left and x < right:
+				draw_line(Vector2(x, _top), Vector2(x, low), Color(R.CREAM, 0.09), 2.0)
+			var mid := _px(all[k]["mid"])
+			if mid < _left or mid > right:
+				continue
+			for t in ["corner %d" % (k + 1), str(k + 1)] if free < _left else [str(k + 1)]:
+				var at := minf(mid - _long(f, t) * 0.5, size.x - 6.0 - _long(f, t))
+				if at >= free:
+					_word(f, Vector2(at, size.y - 13), t, R.CREAM if k == int(_o.get("mark", -1)) else R.SOFT)
+					free = at + _long(f, t) + 9.0
+					break
 		return
 	# Laps, races or rounds: whole numbers, the last one always named.
 	var free := 0.0                      # words stop here, so the next one starts after it
@@ -312,8 +316,9 @@ func _below(f: Font, low: float, right: float) -> void:
 	var last := floori(minf(_x.y, _x.x + view.y * (_x.y - _x.x)))
 	if mode == "line":
 		last = mini(last, points.size())
-	var name := what + " "
-	var step := maxi(1, ceili((last - first + 1) * (_long(f, str(last)) + 34.0) / maxf(1.0, _wide() - _long(f, name))))
+	var name := "" if _o.has("names") else String(_o.get("x", "lap")) + " "
+	var word := func(k: int) -> String: return _o["names"].call(k) if _o.has("names") else str(k)
+	var step := maxi(1, ceili((last - first + 1) * (_long(f, word.call(last)) + 34.0) / maxf(1.0, _wide() - _long(f, name))))
 	for s in [2, 5, 10, 20, 25, 50, 100]:
 		if step > 1 and step <= s:
 			step = s
@@ -322,8 +327,8 @@ func _below(f: Font, low: float, right: float) -> void:
 	while k <= last:
 		var x := _px(k)
 		draw_line(Vector2(x, low), Vector2(x, low + 6), R.NIGHT_LINE, 2.0)
-		for t in [name + str(k), str(k)] if name != "" else [str(k)]:
-			var at := maxf(6.0, x - _long(f, t) * 0.5)
+		for t in [name + str(k), str(k)] if name != "" else [word.call(k)]:
+			var at := clampf(x - _long(f, t) * 0.5, 6.0, size.x - 6.0 - _long(f, t))
 			if at >= free and at + _long(f, t) <= size.x - 4.0:
 				_word(f, Vector2(at, size.y - 13), t)
 				free = at + _long(f, t) + 12.0
@@ -460,7 +465,7 @@ func _say(f: Font, low: float) -> void:
 					bits.append("level" if absf(v) < 0.0005 else "%.3f s %s" % [absf(v), "behind" if v > 0.0 else "ahead"])
 				else:
 					bits.append(("%s " % s["label"] if points.size() > 1 else "") + (R.ordinal(roundi(v)) if _o.get("places", false) else "%d%s" % [roundi(v), _o.get("suffix", "")]))
-		t = "part %d:  " % (clampi(int(x * 4.0), 0, 3) + 1) if _o.get("x", "") == "parts" else "%s %d:  " % [_o.get("x", "lap"), roundi(x)]
+		t = "corner %d:  " % (_corner(x) + 1) if _o.has("corners") else "%s %d:  " % [_o.get("x", "lap"), roundi(x)]
 		t += ",  ".join(bits)
 	draw_line(Vector2(_px(x), _top), Vector2(_px(x), low), Color(R.CREAM, 0.5), 2.0)
 	# In the title's place, so it never covers the lines.
@@ -469,8 +474,16 @@ func _say(f: Font, low: float) -> void:
 	_word(f, Vector2(28, 33), t, R.NIGHT, HORIZONTAL_ALIGNMENT_LEFT, w - 20.0)
 
 
+func _corner(x: float) -> int:
+	var all: Array = _o["corners"]
+	for k in all.size():
+		if x < all[k]["to"]:
+			return k
+	return all.size() - 1
+
+
 func _value(pts: Array, x: float) -> float:
-	if _o.get("x", "") != "parts":
+	if not _o.has("corners"):
 		for p in pts:
 			if roundi(p["x"]) == roundi(x):
 				return p["y"]

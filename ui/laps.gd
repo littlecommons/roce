@@ -16,11 +16,11 @@ const SAME := 0.03             # the two stores time the line a hair apart
 
 # --- Which laps there are ------------------------------------------------------------
 
-## Yours, fastest first.
-static func yours(map: String) -> Array:
+## Yours, fastest first. `only`: just this ship.
+static func yours(map: String, only := -1) -> Array:
 	var rec := Game.load_rec(map)
 	var out: Array = []
-	for c in Game.CHARACTERS.size():
+	for c in Game.CHARACTERS.size() if only < 0 else [only]:
 		var seen_times := _official(rec, c)
 		for l in TELEM.load_laps(map, String(Game.CHARACTERS[c]["name"])):
 			if not _whole(l, float(rec["cls"][c]["p_best"]), float(rec["best_lap"])):
@@ -28,7 +28,7 @@ static func yours(map: String) -> Array:
 			out.append({"ship": c, "time": _nearest(seen_times, float(l["time"])), "samples": l["samples"], "mine": true, "who": "you"})
 	var gp: PackedVector2Array = rec["ghost_pos"]
 	var best := float(rec["best_lap"])
-	if best < INF and absf(gp.size() / 60.0 - best) < 0.2 and not out.any(func(l): return absf(l["time"] - best) < SAME):
+	if best < INF and (only < 0 or only == int(rec["best_class"])) and absf(gp.size() / 60.0 - best) < 0.2 and not out.any(func(l): return absf(l["time"] - best) < SAME):
 		out.append({"ship": maxi(0, int(rec["best_class"])), "time": best, "pos": gp, "rot": rec["ghost_rot"], "mine": true, "who": "you"})
 	out.sort_custom(func(a, b): return a["time"] < b["time"])
 	var seen := {}
@@ -240,24 +240,3 @@ static func behind(a: Dictionary, b: Dictionary, map: Dictionary) -> PackedFloat
 		out.append(sum / (2 * k + 1))
 	return out
 
-
-## What each of the four parts cost lap a.
-static func parts(d: PackedFloat32Array) -> Array:
-	var out: Array = []
-	for z in 4:
-		out.append(d[(z + 1) * STOPS / 4] - d[z * STOPS / 4])
-	return out
-
-
-## The one thing to know, in a sentence. `you`: lap a is yours.
-static func said(d: PackedFloat32Array, you := true) -> String:
-	if d.is_empty():
-		return ""
-	var z := parts(d)
-	var worst: float = z.max()
-	var top: float = z.min()
-	if worst < 0.01 and top > -0.01:
-		return "the same almost everywhere."
-	if d[-1] > 0.0005 or worst > -top:
-		return "%s most in part %d: %.2f s." % ["you lose" if you else "it loses", z.find(worst) + 1, worst]
-	return "%s most in part %d: %.2f s." % ["you gain" if you else "it gains", z.find(top) + 1, -top]

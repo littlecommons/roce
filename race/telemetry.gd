@@ -141,7 +141,7 @@ func tick(player, race_time: float, delta: float) -> void:
 		_facs[_idx], player.heading, spd, float(Game.kmh(spd)),
 		player.boost, player.boost / maxf(player.max_boost, 1.0),
 		player.grip, 1.0 if player.is_gripping else 0.0, player.grip_lock,
-		float(green), float(red), 1.0 if Input.is_action_pressed("brake") else 0.0,
+		float(green), float(red), 1.0 if player.get("is_braking") else 0.0,
 	])
 
 

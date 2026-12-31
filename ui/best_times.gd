@@ -158,8 +158,10 @@ func _got(nm: String, data: Array, today := false) -> void:
 	data = OTHERS.visible(data)
 	var at := place(data, me)
 	if at >= 0:
-		_say.text = "%s you are %s of %d%s." % [_say.text.split(" race them")[0], R.ordinal(at + 1), data.size() if data.size() < 100 or today else 100,
+		_say.text = "%s you are %s of %d%s." % [_say.text.split(" race them")[0].split(" you are ")[0], R.ordinal(at + 1), data.size() if data.size() < 100 or today else 100,
 			", %.3f behind the first" % (float(data[at]["time_seconds"]) - float(data[0]["time_seconds"])) if at > 0 else ""]
+	if at > 0:
+		_next(data[at - 1], float(data[at]["time_seconds"]), at)
 	for i in data.size():
 		var d: Dictionary = data[i]
 		var mine := is_mine(d, me)
@@ -187,6 +189,31 @@ func _got(nm: String, data: Array, today := false) -> void:
 				_who = OTHERS.shown(d["player_name"])
 				_ask(file, false), R.TEAL, Vector2(130, 64), R.T_SMALL)
 		more.call()
+
+
+## The one just ahead of you: near enough to catch, and with a lap to chase
+## where the list has one.
+func _next(d: Dictionary, yours: float, place_: int) -> void:
+	var who := OTHERS.shown(d.get("player_name", "")).strip_edges()
+	var file := str(d.get("ghost_file", ""))
+	var p := PanelContainer.new()
+	var sb := R.flat(R.NIGHT, 18, 0)
+	sb.set_border_width_all(3)
+	sb.border_color = R.TEAL
+	sb.content_margin_left = 20
+	sb.content_margin_right = 10
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	p.add_theme_stylebox_override("panel", sb)
+	p.custom_minimum_size.y = R.TOUCH
+	p.name = "Next"
+	_list.add_child(p)
+	var r := R.row(p, 14)
+	R.words(r, "next to beat: %s, %s, %.3f ahead of you." % [who, R.ordinal(place_), yours - float(d["time_seconds"])], R.T_BODY, R.CREAM).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if file != "" and file != "<null>" and not _look:
+		R.button(r, "race that lap", func():
+			_who = who
+			_ask(file, false), R.TEAL, Vector2(200, 64), R.T_BODY)
 
 
 func _row(rank: String, who: String, ship: int, t: float, mine: bool) -> HBoxContainer:

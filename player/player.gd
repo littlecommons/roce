@@ -55,6 +55,7 @@ var boost: float = 0.0
 var grip: float = 1.0          ## green fraction of the rim, 1 = all green
 var grip_lock: float = 0.0     ## lockout timer after a full drain
 var is_gripping: bool = false
+var is_braking: bool = false
 var frozen: bool = false       ## held still during the race countdown
 
 # Multiplayer smooth sync variables
@@ -248,6 +249,7 @@ func _physics_process(delta: float) -> void:
 	var left := _left_held()
 	var right := _right_held()
 	var braking := (left and right) or _brake_held()
+	is_braking = braking
 
 	# --- Steering (no turn while braking with both zones) ---
 	var turn := 0.0

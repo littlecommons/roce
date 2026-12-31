@@ -5,6 +5,8 @@ extends RefCounted
 const R := preload("res://ui/roce.gd")
 const P := preload("res://ui/pieces.gd")
 const LAPS := preload("res://ui/laps.gd")
+const CORNERS := preload("res://ui/corners.gd")
+const CORNER := preload("res://ui/corner.gd")
 const CHART := preload("res://ui/chart.gd")
 const MINE := R.SUN
 const OTHER := R.TEAL_TEXT
@@ -78,16 +80,24 @@ func _draw() -> void:
 			_speed = k == 1
 			_draw(), 108.0, R.CREAM)
 		sw.custom_minimum_size.x = 240
+	var mark := -1
 	var d := LAPS.behind(a, b, map) if not b.is_empty() else PackedFloat32Array()
 	if b.is_empty():
 		R.words(_in, "one more lap and you can see where you gain and lose.", R.T_BODY, R.CREAM)
 	else:
 		var off := float(a["time"]) - float(b["time"])
-		R.words(_in, "%s %s" % ["the same time." if absf(off) < 0.0005 else "%.3f s %s." % [absf(off), "slower" if off > 0.0 else "quicker"],
-			LAPS.said(d, a["mine"])], R.T_BODY, R.CREAM)
+		var it := CORNERS.said(a, b, map)
+		mark = it["k"]
+		var r := R.row(_in, 14)
+		R.words(r, "%s %s" % ["the same time." if absf(off) < 0.0005 else "%.3f s %s." % [absf(off), "slower" if off > 0.0 else "quicker"],
+			it["text"]], R.T_BODY, R.CREAM).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		if mark >= 0:
+			R.button(r, "see corner %d" % (mark + 1), func(): _corner(mark), R.TEAL, Vector2(210, R.TOUCH))
 
 	var two := R.split(_in, 14)
-	var road := Road.new(map, d)
+	var road := Road.new(map, d, mark)
+	if not b.is_empty():
+		road.picked = _corner
 	road.custom_minimum_size = Vector2(280, 460 if tall else 180)
 	R.grow(road, true)
 	road.size_flags_stretch_ratio = 0.62
@@ -101,14 +111,17 @@ func _draw() -> void:
 		var s: Array = [_line(a, "v", MINE, true)]
 		if not b.is_empty():
 			s.append(_line(b, "v", OTHER, false))
-		ch.setup("series", s, {"title": "km/h", "suffix": " km/h", "x": "parts", "big": "speed around the lap"})
+		ch.setup("series", s, {"title": "km/h", "suffix": " km/h", "corners": CORNERS.all(map), "mark": mark, "big": "speed around the lap"})
 	else:
 		var pts: Array = []
 		for i in d.size():
 			pts.append({"x": float(i) / LAPS.STOPS, "y": d[i]})
-		ch.setup("gap", [{"pts": pts}], {"title": "seconds apart around the lap", "x": "parts",
-			"parts": LAPS.parts(d).map(func(v): return CHART.signed(v, 2) if absf(v) >= 0.005 else "0"), "big": "time won and lost",
+		ch.setup("gap", [{"pts": pts}], {"title": "seconds apart around the lap", "corners": CORNERS.all(map), "mark": mark, "big": "time won and lost",
 			"empty": "this lap can't be compared"})
+
+
+func _corner(k: int) -> void:
+	CORNER.open(host, map, a, b, k)
 
 
 func _line(l: Dictionary, what: String, col: Color, wide: bool) -> Dictionary:
@@ -212,11 +225,27 @@ class Road extends Control:
 	var m: Dictionary
 	var d: PackedFloat32Array
 	var at := -1.0
-	func _init(map_: Dictionary, behind: PackedFloat32Array) -> void:
+	var mark := -1                   # this corner's number stands out
+	var heat: Array = []             # seconds lost in each corner, when it is about habits
+	var picked := Callable()         # called with the corner somebody touched
+	var _spots := {}                 # corner -> where it is on the screen
+	func _init(map_: Dictionary, behind: PackedFloat32Array, stands_out := -1) -> void:
 		m = map_
 		d = behind
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark = stands_out
+		mouse_filter = Control.MOUSE_FILTER_PASS
 		resized.connect(queue_redraw)
+	func _gui_input(e: InputEvent) -> void:
+		if not picked.is_valid() or not e is InputEventMouseButton or e.button_index != MOUSE_BUTTON_LEFT or e.pressed:
+			return
+		var best := -1
+		for k in _spots:
+			if best < 0 or e.position.distance_to(_spots[k]) < e.position.distance_to(_spots[best]):
+				best = k
+		if best >= 0 and e.position.distance_to(_spots[best]) < 70.0:
+			Sfx.ui()
+			accept_event()
+			picked.call(best)
 	func show_at(x: float) -> void:
 		at = x
 		queue_redraw()
@@ -256,19 +285,40 @@ class Road extends Control:
 				draw_line(Vector2(x, size.y - 24), Vector2(x + 28, size.y - 24), q[0], q[1], true)
 				draw_string(f, Vector2(x + 38, size.y - 17), q[2], HORIZONTAL_ALIGNMENT_LEFT, -1, 21, R.CREAM)
 				x += 138.0
-		# Where each part begins, and its number inside it.
+		if not heat.is_empty():          # the more it costs, the thicker
+			var top := maxf(0.02, heat.max())
+			for k in heat.size():
+				var c: Dictionary = CORNERS.all(m)[k]
+				if heat[k] < maxf(0.01, top * 0.25):
+					continue
+				var run := PackedVector2Array()
+				for i in range(int(c["from"] * n), int(c["to"] * n) + 1):
+					run.append(p[i % n])
+				if run.size() > 1:
+					draw_polyline(run, R.PINK, lerpf(8.0, 20.0, heat[k] / top), true)
+		# The line, and each corner's number beside it. The one that matters first,
+		# then as many as fit.
+		var nr := (p[1] - p[-1]).normalized().orthogonal() * 15.0
+		draw_line(p[0] - nr, p[0] + nr, R.CREAM, 5.0, true)
 		var font := R.figures(true)
-		var mid := Vector2.ZERO
-		for q in p:
-			mid += q / n
-		for z in 4:
-			var i := z * n / 4
-			var nr := (p[(i + 1) % n] - p[(i - 1 + n) % n]).normalized().orthogonal()
-			draw_line(p[i] - nr * (15.0 if z == 0 else 11.0), p[i] + nr * (15.0 if z == 0 else 11.0), R.CREAM, 5.0 if z == 0 else 3.0, true)
-			var h := (z * n / 4 + n / 8) % n
-			var side := (p[(h + 1) % n] - p[(h - 1 + n) % n]).normalized().orthogonal() * 24.0
+		var all := CORNERS.all(m)
+		var order := range(all.size())
+		if mark >= 0:
+			order.erase(mark)
+			order.push_front(mark)
+		var taken: Array = []
+		_spots.clear()
+		for k in order:
+			var h := int(all[k]["mid"] * n) % n
+			_spots[k] = p[h]
+			var side := (p[(h + 1) % n] - p[(h - 1 + n) % n]).normalized().orthogonal() * (30.0 if k == mark else 24.0)
 			var spot := p[h] + side if _room(p, p[h] + side) > _room(p, p[h] - side) else p[h] - side
-			draw_string(font, spot + Vector2(-6, 8), str(z + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, R.CREAM)
+			if k != mark and (_room(p, spot) < 15.0 * 15.0 or taken.any(func(q): return absf(q.x - spot.x) < 27.0 and absf(q.y - spot.y) < 23.0)):
+				continue
+			taken.append(spot)
+			if k == mark:
+				draw_circle(spot, 18.0, R.CREAM, true, -1.0, true)
+			draw_string(font, spot + Vector2(-20, 7), str(k + 1), HORIZONTAL_ALIGNMENT_CENTER, 40, 21, R.NIGHT if k == mark else R.CREAM)
 		if at >= 0.0:
 			var o := p[clampi(int(at * n), 0, n - 1)]
 			draw_circle(o, 12.0, R.NIGHT, true, -1.0, true)
