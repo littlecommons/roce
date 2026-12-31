@@ -6,7 +6,10 @@ extends CanvasLayer
 const R := preload("res://ui/roce.gd")
 const P := preload("res://ui/pieces.gd")
 const FOOT := preload("res://ui/pause_foot.gd")
-const GHOST := preload("res://race/ghost.gd")
+const GHOSTS := preload("res://ui/ghosts.gd")
+const COMPARE := preload("res://ui/compare.gd")
+const LAPS := preload("res://ui/laps.gd")
+const TIMES := preload("res://ui/best_times.gd")
 const HINTS := preload("res://ui/hints.gd")
 const CHART := preload("res://ui/chart.gd")
 const MINIMAP := preload("res://ui/race_minimap.gd")
@@ -43,7 +46,7 @@ var _rows: VBoxContainer
 var _say_left := 0.0
 var _laps_seen := 0
 var _tick := 0
-var _tab := 0
+var _tab := ""
 var _settled := false
 var waiting := false
 var _ink := R.CREAM
@@ -502,6 +505,8 @@ func _pause_page() -> void:
 	_sheet = Control.new()
 	add_child(_sheet)
 	var pg := R.page(_sheet, "paused")
+	if g._is_daily() or kind == "trial":
+		_times(pg["head"], _sheet, R.NIGHT_UP, 260.0)
 	var body: VBoxContainer = pg["body"]
 	body.alignment = BoxContainer.ALIGNMENT_CENTER
 	var box := BoxContainer.new()
@@ -532,6 +537,13 @@ func _pause_page() -> void:
 		go.grab_focus()
 
 
+## Everyone's times, one tap away: today's on today's circuit.
+func _times(parent: Node, on: Control, bg: Color, w: float) -> Button:
+	var word: String = g._today_word()
+	return R.button(parent, "today's times" if g._is_daily() and word == "" else ("%s, see all" % word if word != "" else "best times"), func():
+		TIMES.open(on, Game.selected_map, Callable(), g._is_daily(), true), bg, Vector2(w, R.TOUCH))
+
+
 func _ghost_word() -> String:
 	return "ghosts" if Prefs.ghost_best or Prefs.ghost_sess or Prefs.ghost_pick else "ghosts are off"
 
@@ -544,27 +556,10 @@ func _ghosts() -> void:
 	var pg := R.page(_details, "ghosts", _close_details)
 	var v := R.col(R.scroll(pg["body"]), 14)
 	R.grow(v)
-	var mine := float(g._rec["best_lap"])
-	R.toggle(v, "your best lap", Prefs.ghost_best, func(on): Prefs.ghost_best = on,
-		"%s, in yellow" % Game.fmt_time(mine) if mine < INF else "you have no lap here yet", _ghost_sign(R.SUN))
-	R.toggle(v, "your best lap since you started", Prefs.ghost_sess, func(on): Prefs.ghost_sess = on,
-		"%s, in purple" % Game.fmt_time(g.session_best) if g.session_best < INF else "it comes after your first lap", _ghost_sign(g.TODAY))
-	var other := float(Game.dl_ghost.get("best_lap", INF))
-	R.toggle(v, "someone else's lap", Prefs.ghost_pick, func(on): Prefs.ghost_pick = on,
-		"%s%s, in cream" % ["%s, " % Game.dl_ghost_who if Game.dl_ghost_who != "" else "", Game.fmt_time(other)] if other < INF
-			else "none chosen yet", _ghost_sign(R.CREAM))
-	R.link(v, "choose whose lap to race", func():
-		load("res://ui/best_times.gd").open(_details, Game.selected_map, func():
-			g._new_pick()
-			_close_details()
-			_ghosts()))
-
-
-## A ghost as it looks on the road.
-static func _ghost_sign(col: Color) -> Control:
-	var s := P.Glyph.new(func(ci: Control, c: Vector2): GHOST.paint(ci, c, 17.0, col))
-	s.custom_minimum_size = Vector2(44, 44)
-	return s
+	GHOSTS.fill(v, _details, Game.selected_map, g.TODAY, g.session_best, func():
+		g._new_pick()
+		_close_details()
+		_ghosts())
 
 
 ## Time trial: the ship for your next lap, or a new one every few laps.
@@ -677,6 +672,8 @@ func results() -> void:
 	right.add_child(rest)
 	for a in acts.slice(1) + [["details", details]]:
 		R.grow(R.button(rest, a[0], a[1], soft, Vector2(120, R.TOUCH)))
+	if g._is_daily():
+		R.grow(_times(rest, _sheet, soft, 200.0))
 	if not touch:
 		go.grab_focus()
 
@@ -732,30 +729,34 @@ func details() -> void:
 	add_child(_details)
 	var pg := R.page(_details, "times and charts", _close_details)
 	var body: VBoxContainer = pg["body"]
-	var tabs := ["ships" if g._solo else "order", "laps", "parts", "speed"]
+	var pages := {"order": _order, "places": _places} if kind == "race" else {"laps": _laps}
+	pages["compare laps"] = _compare
+	pages["parts"] = _four
+	if kind == "race" or not g._solo:
+		pages["best laps"] = _best_laps
+	if kind == "quali" and not g._solo:
+		pages.erase("order")
 	if g._mode == Game.SEASON_RACE or g._mode == Game.SEASON_QUALI and Game.season_kind() == "quali":
-		tabs.append("season")
-	var sc := R.scroll(body)
-	var v := R.col(sc, 16)
-	R.grow(v)
-	var hold: Array = []
-	var fill := func():
-		for c in v.get_children():
-			c.queue_free()
-		_tab_page(v)
-	hold.append(fill)
-	var bar := R.row(body, 10)
-	body.move_child(bar, 0)
-	R.choice(bar, tabs, mini(_tab, tabs.size() - 1), func(k):
-		_tab = k
-		sc.scroll_vertical = 0
-		fill.call(), 130.0)
-	R.grow(bar.get_child(0))
-	_tab = mini(_tab, tabs.size() - 1)
-	fill.call()
+		pages["season"] = func(v): _rich(_boxed(v), g._pause_champ_bbcode())
+	var tabs := pages.keys()
+	var hold := R.col(body, 0)
+	var v := R.col(body, 14)
+	R.grow(v, true)
+	var fill := func(k: int):
+		_tab = tabs[k]
+		R.clear(v)
+		pages[_tab].call(v)
+	R.choice(hold, tabs, maxi(0, tabs.find(_tab)), fill, 130.0)
+	fill.call(maxi(0, tabs.find(_tab)))
 
 
-func _tab_page(v: VBoxContainer) -> void:
+func _boxed(v: Node) -> VBoxContainer:
+	var w := R.col(R.scroll(v), 0)
+	R.grow(w)
+	return R.area(w)
+
+
+func _rich(parent: Node, bb: String) -> void:
 	var rt := RichTextLabel.new()
 	rt.bbcode_enabled = true
 	rt.fit_content = true
@@ -766,50 +767,119 @@ func _tab_page(v: VBoxContainer) -> void:
 	rt.add_theme_color_override("default_color", R.CREAM)
 	rt.add_theme_constant_override("table_v_separation", 4)
 	R.grow(rt)
-	v.add_child(rt)
-	rt.text = g._pause_bbcode(_tab, results_on)
+	parent.add_child(rt)
+	rt.text = bb
+
+
+func _graph(parent: Node, mode: String, pts: Array, o: Dictionary) -> void:
 	var ch := CHART.new()
-	ch.custom_minimum_size = Vector2(200, 260)
-	R.grow(ch)
-	if _tab == 4:
-		return
-	var plot := func():
-		if g._solo and _tab != 3:
-			var pts: Array = []
-			for k in g._tt_laps.size():
-				pts.append({"y": float(g._tt_laps[k]), "color": Game.char_stats(int(g._tt_lap_classes[k]))["color"]})
-			ch.setup("line", pts, {"ref": float(g._rec["best_lap"]), "ref_label": "your best",
-				"title": "every lap this session", "empty": "finish a lap to see it here"})
-		elif _tab == 3:
-			ch.setup("series", g._trace_series(), {"title": "speed around the lap, in km/h. a dot means that lap is still running",
-				"suffix": "", "empty": "nothing yet"})
-		else:
-			ch.setup("series", g._pos_series(_tab == 1), {"title": "place after each %s, lower is better" % ("lap" if _tab == 1 else "part"),
-				"suffix": "", "empty": "drive a little further to see this"})
-	if not g._solo:
-		_pick_racers(v, plot)
-	v.add_child(ch)
-	plot.call()
+	ch.custom_minimum_size = Vector2(300, 240)
+	R.grow(ch, true)
+	parent.add_child(ch)
+	ch.setup(mode, pts, o)
 
 
-func _pick_racers(v: Node, plot: Callable) -> void:
-	g._ensure_trace_sel()
-	var f := HFlowContainer.new()
-	f.add_theme_constant_override("h_separation", 8)
-	f.add_theme_constant_override("v_separation", 8)
-	v.add_child(f)
-	for r in g.racers:
-		var id := int(r["driver_id"])
-		var b := R.button(f, who(r), func(): pass, R.NIGHT_UP, Vector2(120, 62), R.T_SMALL)
-		var paint := func():
-			var on := bool(g._trace_sel.get(id, false))
-			R.style_button(b, r["color"] if on else R.NIGHT_UP)
-			b.text = ("• " if on else "") + who(r)
-		paint.call()
-		b.pressed.connect(func():
-			g._trace_sel[id] = not bool(g._trace_sel.get(id, false))
-			paint.call()
-			plot.call())
+func _order(v: Node) -> void:
+	_rich(_boxed(v), g._pause_field_bbcode() + (g._your_race() if results_on else ""))
+
+
+## How the race went: everyone's place after each quarter of a lap.
+func _places(v: Node) -> void:
+	var all: Array = g._pos_series()
+	var lines: Array = []
+	for s in all:
+		lines.append({"label": s["name"], "pts": s["pts"], "wide": s["me"], "color": R.SUN if s["me"] else R.NIGHT_LINE.lerp(R.SOFT, 0.35)})
+	lines.sort_custom(func(a, b): return a["wide"] and not b["wide"])
+	_graph(v, "series", lines if all.any(func(s): return s["me"]) else [], {"title": "your place through the race", "places": true, "many": g.racers.size(), "ends": true, "x": "lap",
+		"big": "how the race went", "empty": "drive a little further to see this", "say": func(x):
+			var q := roundf(x * 4.0) / 4.0
+			var now := {}
+			for s in all:
+				for p in s["pts"]:
+					if absf(p["x"] - q) < 0.01:
+						now[int(p["y"])] = s["name"]
+			var me = now.find_key("you")
+			if me == null:
+				return "you were not there yet"
+			var t := "at the start" if q == 0.0 else ("lap %d, part %d" % [int(q - 0.01) + 1, roundi((q - floorf(q - 0.01)) * 4.0) if q > 0 else 1])
+			return "%s:  you %s%s" % [t, R.ordinal(me), "" if me == 1 or not now.has(me - 1) else ", behind %s" % now[me - 1]]})
+
+
+## Your laps of this session.
+func _laps(v: Node) -> void:
+	var two := R.split(v)
+	var pts: Array = []
+	for k in g._tt_laps.size():
+		var c := int(g._tt_lap_classes[k])
+		pts.append({"y": float(g._tt_laps[k]), "color": Game.char_stats(c)["color"], "say": "lap %d:  %s with %s" % [k + 1, Game.fmt_time(g._tt_laps[k]), P.ship_name(c)]})
+	var o := {"title": "seconds per lap since you started", "x": "lap", "loose": true, "steps": true, "empty": "finish a lap to see it here", "big": "your laps"}
+	if float(g._rec["best_lap"]) < INF:
+		o["ref"] = float(g._rec["best_lap"])
+		o["ref_label"] = "your best ever %s" % Game.fmt_time(o["ref"])
+		o["since"] = true
+	if pts.is_empty():
+		return _graph(two, "line", pts, o)
+	var a := R.area(two)
+	(a.get_parent() as Control).size_flags_stretch_ratio = 0.62
+	var rows: Array = []
+	for c in Game.CHARACTERS.size():
+		var t: Array = []
+		for k in g._tt_laps.size():
+			if int(g._tt_lap_classes[k]) == c:
+				t.append(float(g._tt_laps[k]))
+		if not t.is_empty():
+			var sum: float = t.reduce(func(x, y): return x + y, 0.0)
+			rows.append([P.ship_name(c), str(t.size()), Game.fmt_time(t.min()), [Game.fmt_time(sum / t.size()), R.SOFT]])
+	R.table(a, ["ship", "laps", "best", "average"], rows)
+	var ideal: float = g._optimal_lap()
+	if ideal < INF:
+		R.words(a, "your best parts in one lap would be %s." % Game.fmt_time(ideal), R.T_SMALL, R.CREAM)
+	_graph(two, "line", pts, o)
+
+
+## Where do you win and lose time?
+func _compare(v: Node) -> void:
+	var now: Array = g._session_laps()
+	var nm := String(g.map_name)
+	var all := now.duplicate()
+	for l in LAPS.yours(nm) + LAPS.others(nm):
+		if not now.any(func(n): return n["mine"] == l["mine"] and n["ship"] == l["ship"] and absf(n["time"] - l["time"]) < 0.0015):
+			all.append(l)
+	var mine: Array = all.filter(func(l): return l["mine"])
+	var a: Dictionary = mine[0] if not mine.is_empty() else {}
+	var b := {}
+	var rivals: Array = now.filter(func(l): return not l["mine"])
+	rivals.sort_custom(func(x, y): return x["time"] < y["time"])
+	if not rivals.is_empty() and not a.is_empty():
+		b = rivals[0]
+	elif not a.is_empty():
+		b = COMPARE.against(a, all.filter(func(l): return l["mine"]) if mine.size() > 1 else all)
+	COMPARE.add(v, _details, Game.current_map(), all, a, b)
+
+
+## The lap in four parts: yours, the best here now, and the record.
+func _four(v: Node) -> void:
+	var rows: Array = []
+	for z in g.ZONES:
+		var last := float(g.p_splits[z])
+		var best := float(g.p_session_zone[z])
+		var any := float(g.sess_any_zone[z])
+		var rec := float(g._rec["any_zone_best"][z])
+		var row := ["part %d" % (z + 1), Game.fmt_time(last) if last >= 0.0 else "–", [P.lap(best, "–"), R.TEAL_TEXT]]
+		if not g._solo:
+			row.append(P.lap(any, "–") + (" " + _driver(int(g.sess_zone_id[z])) if any < INF else ""))
+		row.append([P.lap(rec, "–") + (" " + ("you" if String(g._rec["any_zone_name"][z]) == "YOU" else String(g._rec["any_zone_name"][z])) if rec < INF else ""), R.SUN])
+		row.append("" if best == INF or rec == INF else ("–" if absf(best - rec) < 0.0005 else CHART.signed(best - rec, 3)))
+		rows.append(row)
+	var a := _boxed(v)
+	R.table(a, ["", "just now", "your best now"] + ([] if g._solo else ["best of all now"]) + ["record", "apart"], rows, R.T_BODY)
+	var ideal: float = g._optimal_lap()
+	if ideal < INF:
+		R.words(a, "your best parts in one lap would be %s." % Game.fmt_time(ideal), R.T_BODY, R.CREAM)
+
+
+func _best_laps(v: Node) -> void:
+	_rich(_boxed(v), g._pause_laps_bbcode())
 
 
 func _close_details() -> void:

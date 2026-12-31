@@ -6,7 +6,8 @@ const R := preload("res://ui/roce.gd")
 const P := preload("res://ui/pieces.gd")
 const C := preload("res://ui/circuits.gd")
 const OTHERS := preload("res://ui/others.gd")
-const KEEP := "user://offline_ghosts/"
+const LAPS := preload("res://ui/laps.gd")
+const KEEP := LAPS.KEEP
 
 var host: Node
 var pg: Dictionary
@@ -19,15 +20,35 @@ var _tabs: Array
 var _say: Label
 var _pick_for := Callable()    # a race on hold that wants another lap to race
 var _who := ""                 # whose lap you asked for
+var _look := false
+var _go: Button
 
 
-## `pick`: from a paused race. The lap you choose joins that race, and this runs.
-static func open(on: Node, at: int, pick := Callable()) -> void:
+## `pick`: someone is waiting for a lap from this circuit: it is put ready, and
+## this runs. `today`: opens on today's times. `look`: only to look, mid-race.
+static func open(on: Node, at: int, pick := Callable(), today := false, look := false) -> void:
 	var b = new()
 	b.host = on
 	b.map = at
 	b._pick_for = pick
+	b.tab = int(today)
+	b._look = look
 	b._build()
+
+
+## How long today's circuit still counts, in words.
+static func left() -> String:
+	var m := Game.daily_secs_left() / 60
+	return "%d min left" % maxi(1, m) if m < 60 else "%d h %02d min left" % [m / 60, m % 60]
+
+
+## Your row in a list from the server, or -1.
+static func place(rows: Array, me: String) -> int:
+	return rows.find_custom(func(d): return is_mine(d, me))
+
+
+static func is_mine(d: Dictionary, me: String) -> bool:
+	return d.get("local_pending", false) or (me != "" and String(d.get("uid", "")) == me)
 
 
 func _build() -> void:
@@ -36,15 +57,19 @@ func _build() -> void:
 	keep.set_meta("page", self)
 	pg["self"].add_child(keep)
 	_where = R.button(pg["head"], "", _pick, R.NIGHT_UP, Vector2(260, R.TOUCH))
+	_go = R.button(pg["head"], "drive it", func():
+		Prefs.last_map = _name()
+		load("res://ui/setup.gd").kind = "trial"
+		host.get_tree().change_scene_to_file("res://ui/setup.tscn"), R.SUN, Vector2(170, R.TOUCH))
 	var bar := R.row(pg["body"], 14)
 	var hold := R.col(bar, 0)
 	R.grow(hold)
 	var tabs := [0, 1, 2]
-	if _pick_for.is_valid():                # only laps of the circuit you are on
+	if _pick_for.is_valid() or _look:       # only laps of the circuit you are on
 		_where.visible = false
-		if map != Game.daily_map():
+		if map != Game.daily_map() or _pick_for.is_valid():     # today's times come without a lap to race
 			tabs = [0, 2]
-	_tabs = R.choice(hold, tabs.map(func(k): return ["everyone", "today", "kept"][k]), tab, func(k):
+	_tabs = R.choice(hold, tabs.map(func(k): return ["everyone", "today", "kept"][k]), tabs.find(tab), func(k):
 		var i: int = tabs[k]
 		tab = i
 		if i == 1:
@@ -79,10 +104,11 @@ func _pick() -> void:
 
 func _show() -> void:
 	_where.text = _name()
-	_where.disabled = tab == 1
+	_where.visible = tab != 1 and not _pick_for.is_valid() and not _look
+	_go.visible = tab == 1 and not _look and not _pick_for.is_valid()
 	R.clear(_list)
-	_say.text = ["the fastest laps by anyone. race them to see where they win time.",
-		"one circuit a day, the same for everyone.",
+	_say.text = ["the fastest laps by anyone, ever." if _look else "the fastest laps by anyone. race them to see where they win time.",
+		"%s, the same circuit for everyone. %s." % [_name(), left()],
 		"laps you kept to race without internet."][tab]
 	if tab == 2:
 		_wait += 1
@@ -130,9 +156,13 @@ func _got(nm: String, data: Array, today := false) -> void:
 	var api = host.get_node_or_null("/root/Api")
 	var me := String(api.my_uid()) if api != null else ""
 	data = OTHERS.visible(data)
+	var at := place(data, me)
+	if at >= 0:
+		_say.text = "%s you are %s of %d%s." % [_say.text.split(" race them")[0], R.ordinal(at + 1), data.size() if data.size() < 100 or today else 100,
+			", %.3f behind the first" % (float(data[at]["time_seconds"]) - float(data[0]["time_seconds"])) if at > 0 else ""]
 	for i in data.size():
 		var d: Dictionary = data[i]
-		var mine: bool = d.get("local_pending", false) or (me != "" and String(d.get("uid", "")) == me)
+		var mine := is_mine(d, me)
 		var r := _row("%d" % (i + 1), OTHERS.shown(d.get("player_name", "")), int(d.get("ship_idx", 0)),
 			float(d.get("time_seconds", INF)), mine)
 		var file := str(d.get("ghost_file", ""))
@@ -152,9 +182,10 @@ func _got(nm: String, data: Array, today := false) -> void:
 				return
 			Game.set_ghost_label(file.get_file(), OTHERS.shown(d["player_name"]))
 			_ask(file, true), R.NIGHT_LINE, Vector2(110, 64), R.T_SMALL)
-		R.button(r, "race it", func():
-			_who = OTHERS.shown(d["player_name"])
-			_ask(file, false), R.TEAL, Vector2(130, 64), R.T_SMALL)
+		if not _look:
+			R.button(r, "take it" if _pick_for.is_valid() else "race it", func():
+				_who = OTHERS.shown(d["player_name"])
+				_ask(file, false), R.TEAL, Vector2(130, 64), R.T_SMALL)
 		more.call()
 
 
@@ -222,6 +253,7 @@ func _race(data: PackedByteArray) -> void:
 		f.store_buffer(data)
 		f.close()
 	Game.dl_ghost_who = _who
+	Game.dl_ghost_mine = false
 	Prefs.ghost_pick = true                 # you asked for it, so it shows
 	if _pick_for.is_valid():
 		Prefs.save_prefs()
@@ -243,34 +275,24 @@ func _race(data: PackedByteArray) -> void:
 # --- Kept on this device ---------------------------------------------------------------
 
 func _kept() -> void:
-	var tail := "_%s.dat" % _name().to_lower().replace(" ", "_")
-	var some := false
-	if DirAccess.dir_exists_absolute(KEEP):
-		for file in DirAccess.get_files_at(KEEP):
-			if not file.ends_with(tail) or OTHERS.is_hidden(OTHERS.owner(file)):
-				continue
-			some = true
-			var d = _read(FileAccess.get_file_as_bytes(KEEP + file))
-			var r := _row("", Game.ghost_label(file), int(d.get("best_class", 0)), float(d.get("best_lap", INF)), false)
-			R.button(r, "rename", func(): _rename(file), R.NIGHT_LINE, Vector2(130, 64), R.T_SMALL)
-			R.button(r, "remove", func():
-				DirAccess.remove_absolute(KEEP + file)
-				_show(), R.NIGHT_LINE, Vector2(130, 64), R.T_SMALL)
-			R.button(r, "race it", func():
+	var all := LAPS.kept(_name())
+	for k in all:
+		var file: String = k["file"]
+		var d: Dictionary = k["lap"]
+		var r := _row("", Game.ghost_label(file), int(d.get("best_class", 0)), float(d.get("best_lap", INF)), false)
+		R.button(r, "rename", func(): _rename(file), R.NIGHT_LINE, Vector2(130, 64), R.T_SMALL)
+		R.button(r, "remove", func():
+			DirAccess.remove_absolute(KEEP + file)
+			_show(), R.NIGHT_LINE, Vector2(130, 64), R.T_SMALL)
+		if not _look:
+			R.button(r, "take it" if _pick_for.is_valid() else "race it", func():
 				_who = Game.ghost_label(file)
 				_race(FileAccess.get_file_as_bytes(KEEP + file)), R.TEAL, Vector2(130, 64), R.T_SMALL)
-	if not some:
+	if all.is_empty():
 		R.words(_list, "nothing kept for %s yet. choose \"keep\" next to a lap, or paste one a friend sent you." % _name())
 	var r := R.row(_list, 14)
 	R.button(r, "copy my best lap", _copy, R.NIGHT_UP, Vector2(270, R.TOUCH))
 	R.button(r, "paste a lap", _paste, R.NIGHT_UP, Vector2(200, R.TOUCH))
-
-
-func _read(bytes: PackedByteArray) -> Dictionary:
-	if bytes.size() < 8:
-		return {}
-	var d = bytes_to_var(bytes.slice(4))
-	return d if d is Dictionary else {}
 
 
 func _copy() -> void:
@@ -286,7 +308,7 @@ func _copy() -> void:
 func _paste() -> void:
 	var packed := Marshalls.base64_to_raw(DisplayServer.clipboard_get().strip_edges())
 	var bytes := packed.decompress_dynamic(8 << 20, FileAccess.COMPRESSION_GZIP) if packed.size() > 2 and packed[0] == 0x1f else PackedByteArray()
-	if not _read(bytes).has("ghost_pos"):
+	if not LAPS.read(bytes).has("ghost_pos"):
 		_say.text = "there is no lap to paste. copy the text your friend sent, all of it."
 		return
 	_ask_name("a friend", func(n):

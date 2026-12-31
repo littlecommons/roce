@@ -55,10 +55,10 @@ var _player_crashes := 0
 var _best: Array = []            # up to KEEP lap dicts, sorted fastest-first
 var _started := false
 
-# THIS session's fastest lap trace — feeds the in-game speed-trace charts
-# (pause TRACE tab + results), independent of the persisted best-3.
+# THIS session's fastest lap in full, to compare with another (ui/compare.gd).
+# Independent of the persisted best-3.
 var _sess_best := INF
-var _sess_trace: Array = []      # [{x: track progress 0..1, y: km/h}]
+var _sess_samples: Array = []
 
 
 func start(track, map_name: String, ship_name: String, who: String = "you") -> void:
@@ -190,11 +190,7 @@ func _finalise_lap(lap_time: float) -> void:
 		_best.resize(KEEP)
 	if lap_time < _sess_best:
 		_sess_best = lap_time
-		_sess_trace = []
-		var col_s := COLS.find("s")
-		var col_kmh := COLS.find("kmh")
-		for smp in _cur:
-			_sess_trace.append({"x": float(smp[col_s]), "y": float(smp[col_kmh])})
+		_sess_samples = lap["samples"]
 	_save()
 
 
@@ -204,39 +200,11 @@ func best_lap() -> float:
 func lap_count() -> int:
 	return _best.size()
 
-## Speed-by-track-position of this session's fastest lap ([{x: 0..1, y: km/h}]).
-func session_trace() -> Array:
-	return _sess_trace
-
 func session_trace_time() -> float:
 	return _sess_best
 
-## Speed trace of the lap IN PROGRESS — partial, grows every frame. Feeds
-## the TRACE tab before anyone has completed a lap (it used to sit empty
-## until the race was over, which read as broken).
-func live_trace() -> Array:
-	var out: Array = []
-	var col_s := COLS.find("s")
-	var col_kmh := COLS.find("kmh")
-	for smp in _cur:
-		out.append({"x": float(smp[col_s]), "y": float(smp[col_kmh])})
-	return out
-
-
-## Speed trace of the fastest PERSISTED lap for this class+track (best ever).
-func pb_trace() -> Array:
-	if _best.is_empty():
-		return []
-	var out: Array = []
-	var col_s := COLS.find("s")
-	var col_kmh := COLS.find("kmh")
-	for smp in _best[0]["samples"]:
-		out.append({"x": float(smp[col_s]), "y": float(smp[col_kmh])})
-	return out
-
-func pb_trace_time() -> float:
-	return float(_best[0]["time"]) if not _best.is_empty() else INF
-
+func session_samples() -> Array:
+	return _sess_samples
 
 # --- Persistence (user://, so it survives restarts and works on device) -------
 
@@ -268,29 +236,15 @@ func _load() -> void:
 		_best.sort_custom(func(a, b): return float(a["time"]) < float(b["time"]))
 
 
-## Load the fastest PERSISTED lap's speed trace for map+ship+who straight
-## from disk — for the out-of-race data screens. {} when nothing is stored.
-static func load_best_trace(map_name: String, ship_name: String,
-		who: String = "you") -> Dictionary:
-	var safe := (map_name + "_" + ship_name + "_" + who).to_lower().replace(" ", "_")
-	var p := DATA_DIR + safe + ".dat"
+## The laps kept on this device for one circuit and ship, fastest first.
+static func load_laps(map_name: String, ship_name: String, who: String = "you") -> Array:
+	var p := DATA_DIR + (map_name + "_" + ship_name + "_" + who).to_lower().replace(" ", "_") + ".dat"
 	if not FileAccess.file_exists(p):
-		return {}
-	var f := FileAccess.open(p, FileAccess.READ)
-	if f == null:
-		return {}
-	var data = JSON.parse_string(f.get_as_text())
-	f.close()
-	if typeof(data) != TYPE_DICTIONARY or int(data.get("schema", 0)) != SCHEMA \
-			or (data.get("best", []) as Array).is_empty():
-		return {}
-	var best0: Dictionary = data["best"][0]
-	var col_s := COLS.find("s")
-	var col_kmh := COLS.find("kmh")
-	var pts: Array = []
-	for smp in best0["samples"]:
-		pts.append({"x": float(smp[col_s]), "y": float(smp[col_kmh])})
-	return {"time": float(best0["time"]), "pts": pts}
+		return []
+	var data = JSON.parse_string(FileAccess.get_file_as_string(p))
+	if typeof(data) != TYPE_DICTIONARY or int(data.get("schema", 0)) != SCHEMA or not data.get("best") is Array:
+		return []
+	return data["best"].filter(func(l): return l is Dictionary and l.get("samples", []).size() > 20)
 
 
 # --- Manual export (static: gathers every saved class × track) ----------------

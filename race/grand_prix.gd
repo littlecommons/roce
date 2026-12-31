@@ -79,7 +79,6 @@ var _tt_lap_classes: Array = []
 var _pending_class := -1       # ship switch queued for the next lap (-1 = none)
 var _rot_count := 0            # laps since last auto-rotation
 var _pos_hist: Array = []      # your position at the end of each lap (races)
-var _trace_sel: Dictionary = {} # driver_id -> shown on the speed-trace charts
 var _rec: Dictionary = {}              # persisted: silver (yours) + gold (anyone)
 var session_best := INF                # your best lap this session      (green)
 var p_session_zone: Array = [INF, INF, INF, INF]
@@ -118,6 +117,7 @@ var _line_i := 0
 var screen
 var _daily_text := ""          # only on today's circuit, and only once we know
 var _daily_known := false
+var _daily_rows: Array = []    # everyone's times today
 var _daily_best := INF         # the time shown on that line (for live updates)
 var _lap_is_today := false     # your last lap beat that time
 var _daily_cb: Callable
@@ -799,7 +799,7 @@ func _on_zone_done(r: Dictionary, z: int, t: float) -> void:
 	if _time_quali and t < float((r["best_zones"] as Array)[z]):
 		(r["best_zones"] as Array)[z] = t
 	if not _solo:
-		(r["pos_zone"] as Array).append(_place_of(r))
+		(r["pos_zone"] as Array).append(_place_at_gate(r))
 	var ci: int = r["char_idx"]
 	var cl: Dictionary = _rec["cls"][ci]
 	if r["is_player"]:
@@ -851,7 +851,7 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 		r["best_lap"] = t
 	(r["lap_times"] as Array).append(t)
 	if not _solo:
-		(r["pos_lap"] as Array).append(_place_of(r))
+		(r["pos_lap"] as Array).append(int(r["pos_zone"][-1]) if not r["pos_zone"].is_empty() else _place_at_gate(r))
 	var ci: int = r["char_idx"]
 	var cl: Dictionary = _rec["cls"][ci]
 	# A LAN speed handicap (host slider != 100%) makes a lap incomparable:
@@ -947,7 +947,7 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 		_tt_laps.append(t)
 		_tt_lap_classes.append(ci)
 		if not _solo:
-			_pos_hist.append(_player_place())
+			_pos_hist.append(int(r["pos_lap"][-1]) if not r["pos_lap"].is_empty() else _player_place())
 		# Restart ghost playback + recording for the next lap.
 		_reset_player_lap_capture()
 		if _mode == Game.TIME_TRIAL:
@@ -1066,6 +1066,7 @@ func _fetch_daily_best() -> void:
 		if nm != map_name or not api.reached or not _is_daily():
 			return
 		_daily_known = true
+		_daily_rows = data
 		if data.is_empty():
 			_daily_best = INF
 			_daily_text = "no time today yet"
@@ -1549,47 +1550,6 @@ func _show_results() -> void:
 	screen.results()
 
 
-func _ensure_trace_sel() -> void:
-	# Default selection: you + the session's fastest rival (once one exists).
-	if _trace_sel.is_empty():
-		_trace_sel[0] = true
-		if sess_fast_id > 0:
-			_trace_sel[sess_fast_id] = true
-
-## Speed-by-track-position for every SELECTED racer (chips choose who).
-## Racers without a completed lap contribute their lap IN PROGRESS, marked •
-## — so the chart works from the first corner, not just after the race.
-func _trace_series() -> Array:
-	_ensure_trace_sel()
-	var out: Array = []
-	for i in racers.size():
-		var r: Dictionary = racers[i]
-		var did := int(r["driver_id"])
-		if not bool(_trace_sel.get(did, false)) or i >= _telems.size():
-			continue
-		var rec = _telems[i][0]
-		var pts: Array = rec.session_trace()
-		var live := false
-		if pts.is_empty():
-			pts = rec.live_trace()
-			live = true
-		if pts.size() < 2:
-			continue
-		out.append({"label": String(r["name"]) + (" •" if live else ""),
-			"color": r["color"], "pts": pts, "wide": bool(r["is_player"])})
-	if _solo:
-		# Solo sessions: overlay your all-time best recorded lap (gold).
-		for i in racers.size():
-			if racers[i]["is_player"] and i < _telems.size():
-				var rec2 = _telems[i][0]
-				if absf(rec2.pb_trace_time() - rec2.session_trace_time()) > 0.001:
-					var pb: Array = rec2.pb_trace()
-					if not pb.is_empty():
-						out.append({"label": "PB", "color": Color(1.0, 0.84, 0.25),
-							"pts": pb})
-				break
-	return out
-
 func _tier_hex(tier: int) -> String:
 	return "#" + Game.tier_color(tier).to_html(false)
 
@@ -1609,39 +1569,62 @@ func _hcell(text: String) -> String:
 
 # --- Pause + navigation ------------------------------------------------------
 
-## Position-over-time for every selected racer (same chips as the traces).
-func _pos_series(by_lap: bool) -> Array:
-	_ensure_trace_sel()
-	var out: Array = []
+## Your place as you cross a gate: the leader is the one who was there first.
+## The live order can't say it, because a lap ends a moment before it is counted.
+func _place_at_gate(rr: Dictionary) -> int:
+	if _time_quali:
+		return 1 + _standings().find_custom(func(r): return is_same(r, rr))
+	var n := 1
 	for r in racers:
-		var did := int(r["driver_id"])
-		if not bool(_trace_sel.get(did, false)):
-			continue
-		var src: Array = r["pos_lap"] if by_lap else r["pos_zone"]
-		if src.is_empty():
-			continue
+		n += int(not is_same(r, rr) and r["pos_zone"].size() > rr["pos_zone"].size())
+	return n
+
+
+## Everyone's place through the race, a step for each quarter lap.
+func _pos_series() -> Array:
+	var out: Array = []
+	var now := _standings()
+	for r in racers:
 		var pts: Array = []
-		for k in src.size():
-			pts.append({"x": float(k + 1), "y": float(src[k])})
-		out.append({"label": String(r["name"]), "color": r["color"],
-			"pts": pts, "wide": bool(r["is_player"])})
+		for k in r["pos_zone"].size():
+			pts.append({"x": (k + 1) / 4.0, "y": float(r["pos_zone"][k])})
+		if r["is_player"]:
+			pts.push_front({"x": 0.0, "y": float(_start_pos)})
+		if not r["finished"] and not pts.is_empty():      # still out there: up to this moment
+			pts.append({"x": clampf(float(r["prog"]), pts[-1]["x"], pts[-1]["x"] + 0.25), "y": 1.0 + now.find_custom(func(o): return is_same(o, r))})
+		if pts.size() > 1:
+			out.append({"id": int(r["driver_id"]), "name": "you" if r["is_player"] else String(r["name"]), "pts": pts, "me": r["is_player"], "color": r["color"]})
 	return out
 
-func _place_of(rr: Dictionary) -> int:
-	var order := _standings()
-	for i in order.size():
-		if order[i] == rr:
-			return i + 1
-	return racers.size()
 
-## The text of a details page: 0 order or ships, 1 laps, 2 parts, 3 speed, 4 season.
-func _pause_bbcode(tab: int, after := false) -> String:
-	match tab:
-		1: return _pause_laps_bbcode()
-		2: return _pause_zones_bbcode()
-		3: return _pause_trace_bbcode()
-		4: return _pause_champ_bbcode()
-	return _pause_field_bbcode() + (_your_race() if after and not _solo else "")
+## Every racer's fastest lap of this session, in full.
+func _session_laps() -> Array:
+	var out: Array = []
+	for i in mini(racers.size(), _telems.size()):
+		var r: Dictionary = racers[i]
+		var rec = _telems[i][0]
+		if rec.session_samples().is_empty():
+			continue
+		var t: float = rec.session_trace_time()
+		if absf(t - float(r["best_lap"])) < 0.03:       # the time you saw on screen
+			t = float(r["best_lap"])
+		var you: bool = r["is_player"]
+		out.append({"ship": int(r["char_idx"]), "time": t, "samples": rec.session_samples(), "mine": you,
+			"who": "you" if you else String(r["name"]), "name": "your best now" if you else "%s's best now" % r["name"]})
+	return out
+
+
+## How you stand on today's circuit, or "" when nobody knows.
+func _today_word() -> String:
+	if not _is_daily() or not _daily_known or _daily_rows.is_empty():
+		return ""
+	var mine := session_best
+	for d in _daily_rows:
+		if _is_me(d):
+			mine = minf(mine, float(d["time_seconds"]))
+	if mine == INF:
+		return ""
+	return "%s today" % P.R.ordinal(1 + _daily_rows.filter(func(d): return not _is_me(d) and float(d["time_seconds"]) < mine).size())
 
 
 func _your_race() -> String:
@@ -1704,35 +1687,6 @@ func _pause_champ_bbcode() -> String:
 		s += _cell(gtxt, "#4fd0c1" if int(e2["gain"]) > 0 else "#bdb2c4")
 		s += _cell(str(int(e2["pts"])), col)
 	s += "[/table]"
-	return s
-
-
-## TRACE tab: where around the lap the speed lives — the SELECTED racers'
-## session-best laps (live partials marked •), split per zone.
-func _pause_trace_bbcode() -> String:
-	var series := _trace_series()
-	if series.is_empty():
-		return "[color=#bdb2c4]speed[/color]\n[color=#bdb2c4]nothing yet. pick racers below[/color]"
-	var s := "[color=#bdb2c4]average speed in each part of the lap, km/h[/color]\n[table=%d]" % (
-		1 + series.size())
-	s += _hcell("part")
-	for sr in series:
-		s += _hcell(String(sr["label"]))
-	for z in ZONES:
-		s += _cell("part %d" % (z + 1), "#f7ead2")
-		for sr in series:
-			var lo := float(z) / float(ZONES)
-			var hi := float(z + 1) / float(ZONES)
-			var sum := 0.0
-			var cnt := 0
-			for p in sr["pts"]:
-				if float(p["x"]) >= lo and float(p["x"]) < hi:
-					sum += float(p["y"])
-					cnt += 1
-			var hexc := "#" + (sr["color"] as Color).to_html(false)
-			s += _cell("%d" % int(round(sum / cnt)) if cnt > 0 else "—", hexc)
-	s += "[/table]\n"
-	s += ""
 	return s
 
 
@@ -1827,23 +1781,6 @@ func _pause_laps_bbcode() -> String:
 			_tier_hex(Game.TIER_PURPLE), Game.fmt_time(_optimal_lap()), Game.kmh(player.top_speed)]
 	return s
 
-
-## ZONES tab: your split vs this race's best (who) vs the all-time record (who).
-func _pause_zones_bbcode() -> String:
-	var s := "[color=#bdb2c4]the lap in four parts[/color]\n[table=4]"
-	s += _hcell("part") + _hcell("YOU") + _hcell("RACE BEST") + _hcell("RECORD")
-	for z in ZONES:
-		var you: String = Game.fmt_time(p_splits[z]) if float(p_splits[z]) >= 0.0 else "—"
-		var rb := "—"
-		if float(sess_any_zone[z]) < INF and int(sess_zone_id[z]) >= 0:
-			rb = "%s %s" % [Game.fmt_time(sess_any_zone[z]), Game.driver_name(int(sess_zone_id[z]))]
-		var rec := "—"
-		if float(_rec["any_zone_best"][z]) < INF:
-			rec = "%s %s" % [Game.fmt_time(_rec["any_zone_best"][z]), String(_rec["any_zone_name"][z])]
-		s += _cell("part %d" % (z + 1), "#f7ead2") + _cell(you, _tier_hex(Game.TIER_GREEN))
-		s += _cell(rb, _tier_hex(Game.TIER_PURPLE)) + _cell(rec, _tier_hex(Game.TIER_GOLD))
-	s += "[/table]"
-	return s
 
 ## Flush session data into the persistent stores: per-class lap counts,
 ## distance driven, and any unsaved record changes.

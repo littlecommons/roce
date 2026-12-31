@@ -255,6 +255,8 @@ const MULTIPLAYER_QUALI := 7
 static var mode: int = QUICK
 static var dl_ghost: Dictionary = {}
 static var dl_ghost_who := ""           # whose lap that is
+static var dl_ghost_map := ""           # on which circuit
+static var dl_ghost_mine := false       # one of your own laps
 
 # =============================================================================
 # DAILY CIRCUIT — one featured map per day, resetting at midnight EST
@@ -1260,6 +1262,7 @@ static func _dl_ghost_path(map_name: String) -> String:
 
 static func load_dl_ghost(map_name: String) -> void:
 	dl_ghost = {}
+	dl_ghost_map = map_name
 	var path := _dl_ghost_path(map_name)
 	if FileAccess.file_exists(path):
 		var f := FileAccess.open(path, FileAccess.READ)
@@ -1272,8 +1275,10 @@ static func load_dl_ghost(map_name: String) -> void:
 				dl_ghost = d
 
 static func clear_dl_ghosts() -> void:
-	dl_ghost.clear()
+	dl_ghost = {}
 	dl_ghost_who = ""
+	dl_ghost_map = ""
+	dl_ghost_mine = false
 	var dir = DirAccess.open("user://")
 	if dir:
 		dir.list_dir_begin()

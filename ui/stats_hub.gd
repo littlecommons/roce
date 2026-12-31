@@ -6,13 +6,15 @@ const R := preload("res://ui/roce.gd")
 const P := preload("res://ui/pieces.gd")
 const CHART := preload("res://ui/chart.gd")
 const CUPS := preload("res://ui/cup_hub.gd")
-const TELEM := preload("res://race/telemetry.gd")
+const LAPS := preload("res://ui/laps.gd")
+const COMPARE := preload("res://ui/compare.gd")
 
 var _recs: Dictionary = {}
 var _tab := 0
 var _body: Control
 var _more := 0            # which part of a circuit's page
 var _ship := -1           # laps of one ship only, -1 = all
+var _kind := 0            # 0 every lap, 1 time trial, 2 races and qualifying
 
 
 func _ready() -> void:
@@ -48,21 +50,52 @@ static func level_tag(d: int) -> String:
 func _circuits() -> void:
 	var v := R.col(R.scroll(_body), 10)
 	R.grow(v)
-	for i in Game.MAPS.size():
+	var order := range(Game.MAPS.size())       # the ones you drive most come first
+	var laps := func(i): return int(_recs[Game.MAPS[i]["name"]]["p_laps"])
+	order.sort_custom(func(x, y): return laps.call(x) > laps.call(y) if laps.call(x) != laps.call(y) else x < y)
+	for i in order:
 		var m: Dictionary = Game.MAPS[i]
 		var rec: Dictionary = _recs[m["name"]]
 		var r := R.line(v, func(): _circuit(i), 104)
 		var t := P.Track.new(m, R.CREAM, 6.0)
-		t.custom_minimum_size = Vector2(130, 80)
+		t.custom_minimum_size = Vector2(120, 80)
 		t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		r.add_child(t)
-		_pair(r, String(m["name"]), "%d laps" % int(rec["p_laps"]) if int(rec["p_laps"]) > 0 else "not driven yet", 230)
-		_pair(r, P.lap(rec["best_lap"], "–"), "your best", 210)
+		_pair(r, String(m["name"]), many(laps.call(i), "lap") if laps.call(i) > 0 else "not driven yet", 180)
+		_pair(r, P.lap(rec["best_lap"], "–"), "your best", 130)
 		var rn := who(String(rec["any_name"]))
-		_pair(r, P.lap(rec["any_best_lap"], "–"), "record, by %s" % rn if rn != "" else "no record yet", 250)
+		_pair(r, P.lap(rec["any_best_lap"], "–"), "record, by %s" % rn if rn != "" else "no record yet", 190)
+		var s := Spark.new(rec["history"])
+		s.custom_minimum_size = Vector2(150, 60)
+		s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		r.add_child(s)
 		var a := P.arrow(1.0)
 		a.custom_minimum_size.x = 30
 		r.add_child(a)
+
+
+static func many(n: int, what: String) -> String:
+	return "%d %s%s" % [n, what, "" if n == 1 else "s"]
+
+
+## Your last laps, small: is it going down?
+class Spark extends Control:
+	var t: Array = []
+	func _init(history: Array) -> void:
+		t = history.slice(-20).map(func(h): return float(h["t"]))
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _draw() -> void:
+		if t.size() < 4:
+			return
+		var s := t.duplicate()
+		s.sort()
+		var lo: float = s[0]
+		var hi: float = maxf(lo + 0.05, minf(s[-1], s[s.size() / 2] + (s[s.size() / 2] - lo) * 2.5))
+		var way := PackedVector2Array()
+		for i in t.size():
+			way.append(Vector2(6 + i * (size.x - 12) / (t.size() - 1), 6 + (hi - minf(t[i], hi)) / (hi - lo) * (size.y - 12)))
+		draw_polyline(way, R.SOFT, 3.0, true)
+		draw_circle(way[t.find(lo)], 6.0, R.SUN, true, -1.0, true)
 
 
 func _pair(r: Node, top: String, under: String, w: float) -> void:
@@ -75,108 +108,187 @@ func _pair(r: Node, top: String, under: String, w: float) -> void:
 	R.label(v, under, R.T_SMALL, R.SOFT).clip_text = true
 
 
-func _circuit(i: int) -> void:
+func _circuit(i: int, tab := 0) -> void:
 	var m: Dictionary = Game.MAPS[i]
 	var pg := R.over(self, String(m["name"]))
-	R.button(pg["head"], "drive here", func():
-		Prefs.last_map = String(m["name"])
-		load("res://ui/setup.gd").kind = "trial"
-		get_tree().change_scene_to_file("res://ui/setup.tscn"), R.SUN, Vector2(190, R.TOUCH))
+	R.button(pg["head"], "everyone's times", func():
+		load("res://ui/best_times.gd").open(self, i), R.NIGHT_UP, Vector2(240, R.TOUCH))
+	R.button(pg["head"], "drive here", func(): _drive(m), R.SUN, Vector2(180, R.TOUCH))
 	var hold := R.col(pg["body"], 0)
 	var page := {}
-	R.choice(hold, ["times", "every lap", "speed", "by ship", "first eight"], 0, func(k):
+	R.choice(hold, ["best", "progress", "compare laps", "ships"], tab, func(k):
 		_more = k
 		page["draw"].call(), 150.0)
-	_more = 0
+	_more = tab
 	_ship = -1
+	_kind = 0
 	var body := R.col(pg["body"], 14)
 	R.grow(body, true)
 	page["draw"] = func():
 		R.clear(body)
-		_circuit_tab(body, m, _recs[m["name"]], page["draw"])
+		[_best, _progress, _compare, _by_ship][_more].call(body, m, _recs[m["name"]], page["draw"])
 	page["draw"].call()
 
 
-func _circuit_tab(body: Node, m: Dictionary, rec: Dictionary, again: Callable) -> void:
-	match _more:
-		0:
-			var two := R.split(body)
-			var a := R.area(two)
-			var ship := int(rec["best_class"])
-			R.label(a, "your best lap", R.T_SMALL, R.SOFT)
-			R.label(a, P.lap(rec["best_lap"]), 60, R.CREAM, true)
-			if float(rec["best_lap"]) < INF:
-				R.label(a, "with %s" % P.ship_name(ship) if ship >= 0 else "", R.T_BODY)
-			R.gap(a, 8)
-			R.label(a, "the record here", R.T_SMALL, R.SOFT)
-			var by := ""
-			if float(rec["any_best_lap"]) < INF:
-				by = " by %s%s" % [who(String(rec["any_name"])), "" if rec["any_name"] == "YOU" else level_tag(int(rec.get("any_diff", -1)))]
-			R.label(a, P.lap(rec["any_best_lap"], "none yet") + by, R.T_BODY, R.SUN)
-			var h: Array = rec["history"]
-			if h.size() >= 3:
-				var sum := 0.0
-				for e in h:
-					sum += float(e["t"])
-				R.label(a, "your usual lap is %s" % Game.fmt_time(sum / h.size()), R.T_BODY)
-			R.label(a, "%d laps, %d races, %d wins" % [int(rec["p_laps"]), int(rec["p_races"]), int(rec["p_wins"])], R.T_BODY, R.SOFT)
-			var b := R.area(two)
-			R.label(b, "the four parts of the lap", R.T_SMALL, R.SOFT)
-			var rows: Array = []
-			for z in 4:
-				rows.append(["part %d" % (z + 1), P.lap(rec["zone_best"][z], "–"), [P.lap(rec["any_zone_best"][z], "–"), R.SUN]])
-			R.table(b, ["", "you", "record"], rows, R.T_BODY)
-			var ideal := 0.0
-			for z in 4:
-				ideal += float(rec["zone_best"][z])
-			if ideal < INF:
-				R.words(b, "all your best parts in one lap would be %s." % Game.fmt_time(ideal), R.T_BODY, R.CREAM)
-		1:
-			_ship_filter(body, again)
-			var pts: Array = []
-			for h in rec["history"]:
-				if _ship < 0 or int(h["c"]) == _ship:
-					pts.append({"y": float(h["t"]), "color": Game.char_stats(int(h["c"]))["color"]})
-			_chart(body, "line", pts, {"ref": float(rec["best_lap"]), "ref_label": "your best",
-				"title": "seconds per lap, oldest to newest", "empty": "no laps here yet"})
-		2:
-			var series: Array = []
-			for c in Game.CHARACTERS.size():
-				var tr: Dictionary = TELEM.load_best_trace(m["name"], String(Game.CHARACTERS[c]["name"]))
-				if not tr.is_empty():
-					series.append({"label": P.ship_name(c), "color": Game.CHARACTERS[c]["color"], "pts": tr["pts"], "wide": series.is_empty()})
-			_chart(body, "series", series, {"title": "speed around your fastest lap with each ship, km/h", "suffix": "",
-				"empty": "drive some laps and your speed shows up here"})
-		3:
-			var rows: Array = []
-			for c in Game.CHARACTERS.size():
-				var cl: Dictionary = rec["cls"][c]
-				rows.append([P.ship_name(c), P.lap(cl["p_best"], "–"),
-					[P.lap(cl["any_best"], "–") + ("  " + who(String(cl["any_name"])) if float(cl["any_best"]) < INF else ""), R.SUN], str(int(cl["p_laps"]))])
-			R.table(R.area(body), ["ship", "your best", "record", "your laps"], rows, R.T_BODY)
-		4:
-			var board: Array = rec["board"]
-			if board.is_empty():
-				R.words(body, "nobody has a time here yet.")
-				return
-			var rows: Array = []
-			for k in mini(8, board.size()):
-				var e: Dictionary = board[k]
-				var c := R.SUN if String(e["name"]) == "YOU" else R.CREAM
-				rows.append([["%d  %s" % [k + 1, who(String(e["name"]))], c], [P.ship_name(int(e["c"])), c],
-					["level %d" % (int(e["d"]) + 1) if int(e.get("d", -1)) >= 0 and String(e["name"]) != "YOU" else "", R.SOFT], [Game.fmt_time(float(e["t"])), c]])
-			R.table(R.area(body), ["on this device", "ship", "", "lap"], rows, R.T_BODY)
+func _drive(m: Dictionary) -> void:
+	Prefs.last_map = String(m["name"])
+	load("res://ui/setup.gd").kind = "trial"
+	get_tree().change_scene_to_file("res://ui/setup.tscn")
 
 
-func _ship_filter(body: Node, again: Callable) -> void:
-	var r := R.row(body, 14)
-	var s := R.label(r, "laps with", R.T_BODY, R.SOFT)
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	R.button(r, "every ship" if _ship < 0 else P.ship_name(_ship), func():
-		_ship += 1
-		if _ship >= Game.CHARACTERS.size():
-			_ship = -1
-		again.call(), R.NIGHT_UP, Vector2(200, R.TOUCH))
+## The numbers that matter, on one page.
+func _best(body: Node, _m: Dictionary, rec: Dictionary, _again: Callable) -> void:
+	var two := R.split(body)
+	var a := R.area(two)
+	var best := float(rec["best_lap"])
+	var record := float(rec["any_best_lap"])
+	var mine: bool = String(rec["any_name"]) == "YOU"
+	R.label(a, "your best lap", R.T_SMALL, R.SOFT)
+	R.label(a, P.lap(best), 60, R.CREAM, true)
+	if best < INF:
+		if int(rec["best_class"]) >= 0:
+			R.label(a, "with %s" % P.ship_name(int(rec["best_class"])), R.T_BODY)
+		R.gap(a, 4)
+	if record < INF and not mine:
+		R.words(a, "the record here is %s, by %s%s%s" % [Game.fmt_time(record), who(String(rec["any_name"])), level_tag(int(rec.get("any_diff", -1))),
+			". you are %.3f away." % (best - record) if best < INF else "."], R.T_BODY, R.SUN)
+	elif record < INF:
+		R.words(a, "the record on this device, too.", R.T_BODY, R.SUN)
+	var h: Array = rec["history"]
+	if h.size() >= 5:
+		var u := usual(h)
+		R.words(a, "usually %s, give or take %.2f." % [Game.fmt_time(u.x), u.y], R.T_BODY, R.CREAM)
+	if int(rec["p_laps"]) > 0:
+		R.label(a, "%s, %s, %s" % [many(int(rec["p_laps"]), "lap"), many(int(rec["p_races"]), "race"), many(int(rec["p_wins"]), "win")], R.T_BODY, R.SOFT)
+	var b := R.area(two)
+	R.label(b, "your best in each part of the lap", R.T_SMALL, R.SOFT)
+	var rows: Array = []
+	var ideal := 0.0
+	for z in 4:
+		var you := float(rec["zone_best"][z])
+		var top := float(rec["any_zone_best"][z])
+		ideal += you
+		rows.append(["part %d" % (z + 1), P.lap(you, "–"), [P.lap(top, "–"), R.SUN],
+			"" if you == INF or top == INF else (["yours", R.SUN] if you - top < 0.0005 else CHART.signed(you - top, 3))])
+	if ideal == INF and rows.all(func(r): return r[1] == "–" and r[2][0] == "–"):
+		R.words(b, "finish a lap here and they show up.", R.T_BODY, R.CREAM)
+		return
+	R.table(b, ["", "you", "record", "apart"], rows, R.T_BODY)
+	if ideal < INF:
+		var off := best - ideal
+		R.words(b, "all four in one lap would be %s%s" % [Game.fmt_time(ideal),
+			", %.3f quicker than your best." % off if off > 0.0005 and best < INF else "."], R.T_BODY, R.CREAM)
+
+
+## What you usually do (the middle lap), and how far most laps are from it.
+static func usual(h: Array) -> Vector2:
+	var t := h.map(func(e): return float(e["t"]))
+	t.sort()
+	var mid: float = t[t.size() / 2]
+	var off := t.map(func(v): return absf(v - mid))
+	off.sort()
+	return Vector2(mid, off[off.size() / 2])
+
+
+## Are you getting faster?
+func _progress(body: Node, _m: Dictionary, rec: Dictionary, again: Callable) -> void:
+	var all: Array = rec["history"]
+	var ships: Array = []
+	for h in all:
+		if not int(h["c"]) in ships:
+			ships.append(int(h["c"]))
+	ships.sort()
+	var races: int = all.reduce(func(n, h): return n + int(int(h.get("m", 1)) != Game.TIME_TRIAL), 0)
+	if ships.size() > 1 or races > 0 and races < all.size():
+		var pick := HFlowContainer.new()
+		pick.add_theme_constant_override("h_separation", 30)
+		pick.add_theme_constant_override("v_separation", 10)
+		body.add_child(pick)
+		if ships.size() > 1:
+			R.choice(_kept_together(pick), ["every ship"] + ships.map(func(c): return P.ship_name(c)), ships.find(_ship) + 1, func(k):
+				_ship = -1 if k == 0 else ships[k - 1]
+				again.call(), 104.0, R.CREAM)
+		if races > 0 and races < all.size():
+			R.choice(_kept_together(pick), ["all", "time trial", "races"], _kind, func(k):
+				_kind = k
+				again.call(), 104.0, R.CREAM)
+	var h := all.filter(func(e): return (_ship < 0 or int(e["c"]) == _ship) and (_kind == 0 or (int(e.get("m", 1)) == Game.TIME_TRIAL) == (_kind == 1)))
+	if h.size() >= 20:
+		var gain := usual(h.slice(-20, -10)).x - usual(h.slice(-10)).x
+		R.words(body, "your last 10 laps are %s." % ("as quick as the 10 before" if absf(gain) < 0.005 else "%.2f s %s than the 10 before" % [absf(gain), "quicker" if gain > 0 else "slower"]), R.T_BODY, R.CREAM)
+	var pts := h.map(func(e): return {"y": float(e["t"]), "color": Game.char_stats(int(e["c"]))["color"],
+		"say": "%s with %s" % [Game.fmt_time(float(e["t"])), P.ship_name(int(e["c"]))]})
+	for i in pts.size():
+		pts[i]["say"] = "lap %d:  %s" % [i + 1, pts[i]["say"]]
+	var o := {"title": "seconds per lap, a dot for each" + ("" if h.size() < 200 else ", your last 200"), "x": "lap", "steps": true, "loose": true,
+		"empty": "no laps here yet" if all.is_empty() else "no laps like that yet", "big": "your progress"}
+	if not h.is_empty():
+		var t := h.map(func(e): return float(e["t"]))
+		o["ref"] = t.min()
+		o["ref_label"] = "best %s" % Game.fmt_time(t.min())
+	if h.size() >= 5:
+		o["usual"] = usual(h).x
+		o["usual_label"] = "usually %s" % Game.fmt_time(o["usual"])
+	_chart(body, "line", pts, o)
+
+
+func _kept_together(parent: Node) -> VBoxContainer:
+	var v := R.col(parent, 0)
+	var wide := get_viewport_rect().size.x - 2.0 * R.EDGE
+	v.child_entered_tree.connect(func(c: Node):
+		(func():
+			if is_instance_valid(c) and is_instance_valid(v):
+				var w := 0.0
+				for k in c.get_children():
+					w += k.get_combined_minimum_size().x + 10.0
+				v.custom_minimum_size.x = minf(w, wide)).call_deferred())
+	return v
+
+
+## Where do you lose time?
+func _compare(body: Node, m: Dictionary, _rec: Dictionary, _again: Callable) -> void:
+	Game.load_dl_ghost(m["name"])
+	var mine := LAPS.yours(m["name"])
+	var all := mine + LAPS.others(m["name"])
+	var a: Dictionary = mine[0] if not mine.is_empty() else {}
+	COMPARE.add(body, self, m, all, a, COMPARE.against(a, all) if not a.is_empty() else {}, true)
+
+
+## Which ship suits this circuit?
+func _by_ship(body: Node, _m: Dictionary, rec: Dictionary, _again: Callable) -> void:
+	var v := R.col(R.scroll(body), 14)
+	R.grow(v)
+	var best: Array = [INF, INF, INF, INF, INF]
+	for cl in rec["cls"]:
+		best[0] = minf(best[0], cl["p_best"])
+		for z in 4:
+			best[z + 1] = minf(best[z + 1], cl["p_zones"][z])
+	var rows: Array = []
+	var gold := func(t: float, k: int): return [P.lap(t, "–"), R.SUN if t < INF and t - best[k] < 0.0005 else R.CREAM]
+	for c in Game.CHARACTERS.size():
+		var cl: Dictionary = rec["cls"][c]
+		if int(cl["p_laps"]) == 0 and float(cl["any_best"]) == INF:
+			continue
+		var row := [P.ship_name(c), str(int(cl["p_laps"])), gold.call(cl["p_best"], 0)]
+		for z in 4:
+			row.append(gold.call(cl["p_zones"][z], z + 1))
+		row.append([P.lap(cl["any_best"], "–") + (" " + who(String(cl["any_name"])) if float(cl["any_best"]) < INF else ""), R.SOFT])
+		rows.append(row)
+	if rows.is_empty():
+		R.words(v, "nobody has a time here yet.", R.T_BODY, R.CREAM)
+		return
+	var a := R.area(v)
+	R.table(a, ["your best with", "laps", "lap", "part 1", "part 2", "part 3", "part 4", "record"], rows)
+	var board: Array = rec["board"]
+	rows = []
+	for k in mini(8, board.size()):
+		var e: Dictionary = board[k]
+		var you: bool = String(e["name"]) == "YOU"
+		var c := R.SUN if you else R.CREAM
+		rows.append([["%d  %s" % [k + 1, who(String(e["name"]))], c], [P.ship_name(int(e["c"])), c],
+			["level %d" % (int(e["d"]) + 1) if int(e.get("d", -1)) >= 0 and not you else "", R.SOFT], [Game.fmt_time(float(e["t"])), c]])
+	if not rows.is_empty():
+		R.table(R.area(v), ["fastest on this device", "ship", "", "lap"], rows)
 
 
 func _chart(body: Node, mode: String, pts: Array, opts: Dictionary) -> void:
@@ -246,11 +358,14 @@ func _all() -> void:
 	for e in [[Prefs.stat_races, "races"], [Prefs.stat_wins, "wins"], [Prefs.stat_podiums, "in the first three"],
 			[Prefs.stat_champs, "seasons won"], [Prefs.stat_laps, "laps"], [int(Prefs.stat_dist * Game.KMH / 3600.0), "kilometres"]]:
 		var a := R.area(big)
-		(a.get_parent() as Control).custom_minimum_size.x = 196
+		(a.get_parent() as Control).custom_minimum_size.x = 150 if not R.tall(self) else 260
 		a.add_theme_constant_override("separation", -4)
 		R.label(a, str(e[0]), 52, R.SUN, true)
 		R.label(a, e[1], R.T_SMALL)
 
+	if Prefs.stat_races >= 5:
+		R.words(v, "you win %d%% of your races, and finish in the first three in %d%%." % [
+			roundi(100.0 * Prefs.stat_wins / Prefs.stat_races), roundi(100.0 * Prefs.stat_podiums / Prefs.stat_races)], R.T_BODY, R.CREAM)
 	var two := R.split(v)
 	two.size_flags_vertical = Control.SIZE_FILL
 	var fav := R.area(two)
@@ -273,12 +388,34 @@ func _all() -> void:
 	R.words(fav, "your circuit is %s, with %d laps." % [bm, bl] if bl > 0 else "drive a lap to find your circuit.", R.T_BODY, R.CREAM)
 	if int(Prefs.class_stats[bs]["laps"]) > 0:
 		R.words(fav, "your ship is %s, with %d laps." % [P.ship_name(bs), int(Prefs.class_stats[bs]["laps"])], R.T_BODY, R.CREAM)
-	R.words(fav, "you hold the record on %d of %d circuits, and in %d of %d lap parts." % [mine, Game.MAPS.size(), parts, Game.MAPS.size() * 4], R.T_BODY, R.CREAM)
+	R.words(fav, "you hold the record on %d of %d circuits, and in %d of %d parts of a lap." % [mine, Game.MAPS.size(), parts, Game.MAPS.size() * 4], R.T_BODY, R.CREAM)
 	var cups := R.area(two)
 	R.label(cups, "medals", R.T_SMALL, R.SOFT)
 	var r := HFlowContainer.new()
+	r.add_theme_constant_override("h_separation", 0)
 	cups.add_child(r)
 	for i in Game.CUPS.size():
 		var g := CUPS.medal_sign(Prefs.cup_medal(i))
 		g.tooltip_text = P.cup_name(i)
+		g.custom_minimum_size.x = 72
 		r.add_child(g)
+
+	# Whose is the record? Yours is yellow and thick.
+	var rec_area := R.area(v)
+	R.label(rec_area, "records on this device: yellow is yours, white is a rival's. tap one to look closer.", R.T_SMALL, R.SOFT).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var f := HFlowContainer.new()
+	f.add_theme_constant_override("h_separation", 10)
+	f.add_theme_constant_override("v_separation", 10)
+	rec_area.add_child(f)
+	for i in Game.MAPS.size():
+		var rec: Dictionary = _recs[Game.MAPS[i]["name"]]
+		var held: bool = float(rec["any_best_lap"]) < INF
+		var you: bool = held and String(rec["any_name"]) == "YOU"
+		var b := R.button(f, "", func(): _circuit(i), R.NIGHT, Vector2(152, 118))
+		b.tooltip_text = String(Game.MAPS[i]["name"])
+		var t := P.Track.new(Game.MAPS[i], R.SUN if you else (R.CREAM if held else R.NIGHT_LINE), 8.0 if you else 5.0)
+		b.add_child(R.fill(t, 14, 12, 14, 40))
+		var l := R.label(b, String(Game.MAPS[i]["name"]), R.T_SMALL, R.CREAM if held else R.SOFT)
+		l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		l.offset_top = -36
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

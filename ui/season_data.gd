@@ -368,8 +368,8 @@ func _charts() -> void:
 	for e in results:
 		mine.append({"y": float(e["player_pos"]), "color": R.SUN})
 	var two := R.split(_body)
-	for c in [["series", series, {"title": "points after each %s" % _k["one"], "suffix": "", "empty": "finish a %s first" % _k["one"]}],
-			["line", mine, {"title": "your place in each %s" % _k["one"], "suffix": "", "stats": false, "empty": "finish a %s first" % _k["one"]}]]:
+	for c in [["series", series, {"title": "points, all together", "suffix": " points", "x": _k["one"], "whole": true, "ends": true, "big": "points through the season", "empty": "finish a %s first" % _k["one"]}],
+			["line", mine, {"title": "your place each time", "places": true, "x": _k["one"], "big": "your places", "empty": "finish a %s first" % _k["one"]}]]:
 		var ch := CHART.new()
 		ch.custom_minimum_size = Vector2(300, 240)
 		R.grow(ch, true)

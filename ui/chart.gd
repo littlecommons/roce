@@ -1,315 +1,504 @@
 extends Control
-## Chart widget, v2.0 — real axes, ticks and gridlines (the v1 charts were
-## floating polylines; a chart without an axis is a decoration). Three modes:
-##   "line"   — series of {y, color} points left to right, optional dashed
-##              reference line (e.g. your PB), y-axis + x index ticks.
-##   "bars"   — labeled horizontal bars, each {label, value, color}.
-##   "series" — multiple named polylines sharing one scale: each entry
-##              {label, color, pts: [{x, y}], wide(optional)}. Used for
-##              gap-to-winner by lap and speed traces by track position.
-## Everything is drawn; call setup() and it renders itself.
+## Every graph in roce. Each one says what it measures, in words, and names its
+## scale. Touch it anywhere to read the exact values there.
+##
+##   "line"   {y, color, say?} left to right: laps or races. Options: steps (a
+##            line for the best so far), loose (dots only), ref and ref_label
+##            (your best), usual and usual_label, since (ref is older than these
+##            laps, so it gets a line of its own).
+##   "series" {label, color, pts: [{x, y}], wide?} lines on one scale.
+##   "gap"    {pts: [{x, y}]} seconds behind (above the line) or ahead (below).
+##   "bars"   {label, value, color}
+##
+## Shared options: title, empty, suffix, x ("parts" of a lap, or a word such as
+## "lap"), parts (a word under each part), whole (only whole numbers), places
+## (1st on top), ends (each line's name stands at its end), say (words for what
+## is under the finger, instead of the usual ones), big (title over the whole screen).
+
+signal read_at(x: float)          # where the finger is, 0..1; below 0 = lifted
+
+const R := preload("res://ui/roce.gd")
+const FS := 21                    # every number and word in a graph
+const GRID := Color(R.CREAM, 0.10)
+const PAD_B := 40.0
 
 var mode := "line"
 var points: Array = []
-var ref_value := INF
-var ref_label := ""
-var lower_is_better := true
-var value_suffix := "s"
-var title := ""
-var empty_text := "no data yet"
+var zoomable := true              # the corner opens it over the whole screen
+var view := Vector2(0, 1)         # the part of the width on show, when looking closer
 
-# Every chart is tappable (v2.0): a tap opens the fullscreen inspector with
-# pinch/scroll zoom and drag pan. The inspector's own chart sets this false.
-var zoomable := true
-var _opts: Dictionary = {}
-var _press_pos := Vector2.ZERO
-var _pressed := false
-
-const R := preload("res://ui/roce.gd")
-const PAD_L := 74.0     # room for y tick labels
-const PAD_R := 20.0
-const PAD_T := 48.0
-const PAD_B := 40.0     # room for x tick labels
-const FS := 20          # every number and word in a chart
-
-const C_BG := R.NIGHT_UP
-const C_GRID := Color(R.CREAM, 0.10)
-const C_AXIS := R.NIGHT_LINE
-const C_TICK := R.SOFT
+var _o: Dictionary = {}
+var _left := 74.0
+var _top := 50.0
+var _right := 22.0
+var _x := Vector2(0, 1)           # the whole width, in x
+var _y := Vector2(0, 1)
+var _cut := INF                   # laps slower than this sit on the top edge
+var _finger := -1.0
+var _down := false
 
 
 func setup(p_mode: String, p_points: Array, opts: Dictionary = {}) -> void:
 	mode = p_mode
 	points = p_points
-	ref_value = float(opts.get("ref", INF))
-	ref_label = String(opts.get("ref_label", ""))
-	lower_is_better = bool(opts.get("lower_is_better", true))
-	value_suffix = String(opts.get("suffix", "s"))
-	title = String(opts.get("title", ""))
-	empty_text = String(opts.get("empty", "no data yet"))
-	_opts = opts
-	mouse_filter = Control.MOUSE_FILTER_STOP if zoomable else Control.MOUSE_FILTER_IGNORE
+	_o = opts
+	_finger = -1.0
+	clip_contents = true
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	queue_redraw()
 
 
-func _gui_input(ev: InputEvent) -> void:
-	# A TAP (press + release without a drag) opens the inspector; drags fall
-	# through so charts inside ScrollContainers still scroll naturally.
-	if not zoomable or points.is_empty():
-		return
-	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
-		if ev.pressed:
-			_pressed = true
-			_press_pos = ev.position
-		elif _pressed:
-			_pressed = false
-			if ev.position.distance_to(_press_pos) < 14.0:
-				_open_inspector()
+# --- Touch ---------------------------------------------------------------------------
 
-func _open_inspector() -> void:
+func _gui_input(e: InputEvent) -> void:
+	if points.is_empty() or mode == "bars":
+		return
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		if e.pressed and zoomable and e.position.x > size.x - 80.0 and e.position.y < 64.0:
+			return _bigger()
+		_down = e.pressed
+		if e.pressed:
+			_read(e.position.x)
+	elif e is InputEventMouseMotion and (_down or not DisplayServer.is_touchscreen_available()):
+		_read(e.position.x)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and not DisplayServer.is_touchscreen_available():
+		_finger = -1.0
+		read_at.emit(-1.0)
+		queue_redraw()
+	elif what == NOTIFICATION_SCROLL_BEGIN:      # the page is being moved, not read
+		_down = false
+
+
+func _read(px: float) -> void:
+	_finger = clampf(view.x + (px - _left) / maxf(1.0, _wide()) * (view.y - view.x), view.x, view.y)
+	read_at.emit(_finger)
+	queue_redraw()
+
+
+func _bigger() -> void:
 	Sfx.ui()
-	var zl = preload("res://ui/chart_zoom.gd").new()
-	get_tree().root.add_child(zl)
-	zl.open(mode, points, _opts)
+	var big = load("res://ui/chart_zoom.gd").new()
+	get_tree().root.add_child(big)
+	big.open(mode, points, _o)
 
 
-func _draw() -> void:
-	var f := R.figures()
-	draw_style_box(R.flat(C_BG, 24), Rect2(Vector2.ZERO, size))
-	if title != "":
-		# Clip the title so it can never run under the legend or the glyph.
-		draw_string(f, Vector2(20, 32), title, HORIZONTAL_ALIGNMENT_LEFT,
-			size.x - (290.0 if mode == "line" else 60.0), FS, R.SOFT)
-	if points.is_empty():
-		draw_string(f, Vector2(20, size.y * 0.55), empty_text,
-			HORIZONTAL_ALIGNMENT_LEFT, size.x - 40.0, FS + 4, R.CREAM)
-		return
-	if zoomable:
-		# Expand affordance, top-right corner: tap to inspect.
-		var g := Vector2(size.x - 38.0, 15)
-		for q in [[Vector2(0, 7), Vector2.ZERO, Vector2(7, 0)], [Vector2(20, 13), Vector2(20, 20), Vector2(13, 20)]]:
-			draw_polyline(PackedVector2Array([g + q[0], g + q[1], g + q[2]]), R.SOFT, 3.0, true)
-	match mode:
-		"bars": _draw_bars(f)
-		"series": _draw_series(f)
-		_: _draw_line(f)
+## Look closer around a place on the screen, or back out.
+func closer(k: float, px: float) -> void:
+	var w := clampf((view.y - view.x) / k, 0.12, 1.0)
+	var at := view.x + clampf((px - _left) / maxf(1.0, _wide()), 0, 1) * (view.y - view.x)
+	var lo := clampf(at - (at - view.x) / (view.y - view.x) * w, 0.0, 1.0 - w)
+	view = Vector2(lo, lo + w)
+	queue_redraw()
 
 
-## 3-5 round tick values covering [lo, hi].
-func _ticks(lo: float, hi: float) -> Array:
-	var span := maxf(hi - lo, 0.0001)
-	var raw := span / 3.0
+func along(px: float) -> void:
+	var w := view.y - view.x
+	var lo := clampf(view.x - px / maxf(1.0, _wide()) * w, 0.0, 1.0 - w)
+	view = Vector2(lo, lo + w)
+	queue_redraw()
+
+
+# --- Where things go -------------------------------------------------------------------
+
+func _wide() -> float:
+	return size.x - _left - _right
+
+
+func _px(x: float) -> float:
+	var f := (x - _x.x) / maxf(_x.y - _x.x, 0.0001)
+	return _left + (f - view.x) / (view.y - view.x) * _wide()
+
+
+func _py(y: float) -> float:
+	var f := (y - _y.x) / maxf(_y.y - _y.x, 0.0001)
+	return _top + (f if _o.get("places", false) else 1.0 - f) * (size.y - PAD_B - _top)
+
+
+## 3 to 5 round values between lo and hi.
+func _ticks() -> Array:
+	var raw := maxf(_y.y - _y.x, 0.0001) / (3.0 if size.y < 420.0 else 5.0)
 	var mag := pow(10.0, floor(log(raw) / log(10.0)))
-	var step := mag
-	for m in [1.0, 2.0, 2.5, 5.0, 10.0]:
-		if mag * float(m) >= raw:
-			step = mag * float(m)
+	var step := mag * 10.0
+	for m in [1.0, 2.0, 2.5, 5.0]:
+		if mag * m >= raw:
+			step = mag * m
 			break
+	if _o.get("whole", false) or _o.get("places", false):
+		step = maxf(1.0, round(step))
+		if _o.get("places", false) and (size.y - PAD_B - _top) / (_y.y - _y.x) > 24.0:
+			step = 1.0
 	var out: Array = []
-	var v: float = ceil(lo / step) * step
-	while v <= hi + step * 0.01:
+	var v: float = ceil(_y.x / step - 0.001) * step
+	if _o.get("places", false):
+		v = 1.0
+	while v <= _y.y + step * 0.01:
 		out.append(v)
 		v += step
 	return out
 
-func _fmt_val(v: float) -> String:
-	if absf(v) >= 100.0 or absf(v - round(v)) < 0.005:
+
+func _tick(v: float) -> String:
+	if _o.get("places", false):
+		return R.ordinal(int(v))
+	if mode == "gap":
+		return "0" if absf(v) < 0.0005 else signed(v, 2 if absf(v - snappedf(v, 0.01)) < 0.0005 else 3)
+	if absf(v) >= 100.0 or absf(v - round(v)) < 0.0005 and (_y.y - _y.x > 3.0 or _o.get("whole", false)):
 		return "%d" % int(round(v))
-	return "%.1f" % v
+	return ("%.1f" if _y.y - _y.x > 0.6 else "%.2f") % v
 
 
-func _grid_y(f: Font, lo: float, hi: float, h: float, r_inset: float = 0.0) -> void:
-	var right := size.x - PAD_R - r_inset
-	for tv in _ticks(lo, hi):
-		var y: float = PAD_T + (1.0 - (float(tv) - lo) / maxf(hi - lo, 0.0001)) * h
-		draw_line(Vector2(PAD_L, y), Vector2(right, y), C_GRID, 2.0)
-		draw_string(f, Vector2(6, y + 7), _fmt_val(float(tv)),
-			HORIZONTAL_ALIGNMENT_RIGHT, PAD_L - 16.0, FS, C_TICK)
-	# Axis spines.
-	draw_line(Vector2(PAD_L, PAD_T), Vector2(PAD_L, size.y - PAD_B), C_AXIS, 2.0)
-	draw_line(Vector2(PAD_L, size.y - PAD_B), Vector2(right, size.y - PAD_B),
-		C_AXIS, 2.0)
+## With a real minus sign, as wide as the plus.
+static func signed(v: float, digits: int) -> String:
+	return ("%+." + str(digits) + "f") % v if v >= 0.0 else "−" + ("%." + str(digits) + "f") % -v
 
 
-func _draw_line(f: Font) -> void:
-	var vals: Array = []
-	for p in points:
-		vals.append(float(p["y"]))
-	var lo: float = vals.min()
-	var hi: float = vals.max()
-	if ref_value < INF:
-		lo = minf(lo, ref_value)
-		hi = maxf(hi, ref_value)
-	var span := maxf(hi - lo, 0.001 if bool(_opts.get("stats", true)) else 3.0)
-	lo -= span * 0.10
-	hi += span * 0.10
-	span = hi - lo
-
-	var w := size.x - PAD_L - PAD_R
-	var h := size.y - PAD_T - PAD_B
-	var n := points.size()
-	var step := w / maxf(1.0, float(n - 1))
-	_grid_y(f, lo, hi, h)
-
-	# X index ticks (lap numbers 1..n, at most ~7 labels).
-	var xstep := maxi(1, int(ceil(n / 7.0)))
-	var k := 0
-	while k < n:
-		var x := PAD_L + step * k if n > 1 else PAD_L + w * 0.5
-		draw_line(Vector2(x, size.y - PAD_B), Vector2(x, size.y - PAD_B + 3), C_AXIS, 2.0)
-		draw_string(f, Vector2(x - 30, size.y - 13), str(k + 1),
-			HORIZONTAL_ALIGNMENT_CENTER, 60, FS, C_TICK)
-		k += xstep
-
-	# Reference line (dashed).
-	if ref_value < INF:
-		var ry := PAD_T + (1.0 - (ref_value - lo) / span) * h
-		var x2 := PAD_L
-		while x2 < size.x - PAD_R:
-			draw_line(Vector2(x2, ry), Vector2(minf(x2 + 6.0, size.x - PAD_R), ry),
-				R.SUN, 2.0)
-			x2 += 11.0
-		if ref_label != "":
-			draw_string(f, Vector2(PAD_L + 4, ry - 4), ref_label,
-				HORIZONTAL_ALIGNMENT_LEFT, -1, FS, R.SUN)
-
-	# Polyline + dots, per-point colors.
-	var prev := Vector2.ZERO
-	for i in n:
-		var y2: float = PAD_T + (1.0 - (float(vals[i]) - lo) / span) * h
-		var pt := Vector2(PAD_L + step * i, y2) if n > 1 else Vector2(PAD_L + w * 0.5, y2)
-		var col: Color = points[i].get("color", R.CREAM)
-		if i > 0:
-			draw_line(prev, pt, R.SOFT, 3.0, true)
-		draw_circle(pt, 6.0, col, true, -1.0, true)
-		prev = pt
-
-	# Stats, top right.
-	var best: float = vals.min() if lower_is_better else vals.max()
-	var avg := 0.0
-	for v in vals:
-		avg += v
-	avg /= n
-	if bool(_opts.get("stats", true)) and size.x > 460.0:
-		draw_string(f, Vector2(size.x - 310, 32), "best %.2f, usual %.2f" % [best, avg],
-			HORIZONTAL_ALIGNMENT_RIGHT, 260, FS, R.CREAM)
+func _word(f: Font, at: Vector2, t: String, col := R.SOFT, how := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
+	draw_string(f, at, t, how, w, FS, col)
 
 
-## Width reserved on the right for the series legend. Zero when the chart is
-## too small (the driver-picker chips next to it act as the legend there) or
-## when no series carries a label — the legend NEVER paints over the plot.
-func _legend_w() -> float:
-	if mode != "series" or size.x < 400.0:
-		return 0.0
-	for s in points:
-		if s is Dictionary and String(s.get("label", "")) != "":
-			return 150.0
-	return 0.0
+func _long(f: Font, t: String) -> float:
+	return f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, FS).x
 
 
-func _draw_series(f: Font) -> void:
-	var xlo := INF
-	var xhi := -INF
-	var ylo := INF
-	var yhi := -INF
-	for s in points:
-		for p in s["pts"]:
-			xlo = minf(xlo, float(p["x"]))
-			xhi = maxf(xhi, float(p["x"]))
-			ylo = minf(ylo, float(p["y"]))
-			yhi = maxf(yhi, float(p["y"]))
-	if xlo >= INF or ylo >= INF:
+# --- Drawing ----------------------------------------------------------------------------
+
+func _draw() -> void:
+	var f := R.figures()
+	draw_style_box(R.flat(R.NIGHT_UP, 24), Rect2(Vector2.ZERO, size))
+	var title := String(_o.get("title", ""))
+	var room := size.x - 40.0
+	if points.is_empty() or points.all(func(p): return p.has("pts") and p["pts"].size() < 2):
+		_word(f, Vector2(22, 33), title, R.SOFT, HORIZONTAL_ALIGNMENT_LEFT, room)
+		_word(f, Vector2(22, size.y * 0.5 + 8), String(_o.get("empty", "nothing here yet")), R.CREAM, HORIZONTAL_ALIGNMENT_CENTER, size.x - 44.0)
 		return
-	var yspan := maxf(yhi - ylo, 0.001)
-	ylo -= yspan * 0.10
-	yhi += yspan * 0.10
-	yspan = yhi - ylo
-	var xspan := maxf(xhi - xlo, 0.001)
-	var lw := _legend_w()
-	var w := size.x - PAD_L - PAD_R - lw
-	var h := size.y - PAD_T - PAD_B
-	_grid_y(f, ylo, yhi, h, lw)
+	if zoomable and mode != "bars":
+		room -= 46.0
+		var g := Vector2(size.x - 40.0, 17)
+		for q in [[Vector2(0, 7), Vector2.ZERO, Vector2(7, 0)], [Vector2(20, 13), Vector2(20, 20), Vector2(13, 20)]]:
+			draw_polyline(PackedVector2Array([g + q[0], g + q[1], g + q[2]]), R.SOFT, 3.0, true)
+	if mode == "bars":
+		_word(f, Vector2(22, 33), title, R.SOFT, HORIZONTAL_ALIGNMENT_LEFT, room)
+		return _bars(f)
 
-	# X ticks: 5 divisions with values (lap numbers / track position).
-	for d in 5:
-		var fx := float(d) / 4.0
-		var x := PAD_L + fx * w
-		var xv := xlo + fx * xspan
-		draw_line(Vector2(x, size.y - PAD_B), Vector2(x, size.y - PAD_B + 3), C_AXIS, 2.0)
-		var xs: String
-		if xhi <= 1.05:      # normalized track position -> percent
-			xs = "%d%%" % int(round(xv * 100.0))
+	# Two or more lines are named above the plot, next to a piece of their colour.
+	var keys: Array = points.filter(func(s): return s.get("label", "") != "") if mode == "series" else []
+	if keys.size() < 2 or _o.get("ends", false):
+		keys = []
+	if mode == "gap":                    # what the two colours mean
+		keys = [{"label": "behind", "color": R.PINK}, {"label": "ahead", "color": R.TEAL_TEXT}]
+	if mode == "line":
+		for k in [["ref_label", R.SUN, "ref"], ["usual_label", R.SOFT, "usual"]]:
+			if _o.has(k[0]):
+				keys.append({"label": _o[k[0]], "color": k[1], "dash": k[2] == "usual" or not _o.get("steps", false) or _o.has("since")})
+	_right = 22.0
+	if _o.get("ends", false):
+		for q in points:
+			_right = maxf(_right, _long(f, q["label"]) + (34.0 if _o.get("places", false) else 48.0))
+	var kw := 0.0
+	for s in keys:
+		kw += _long(f, s["label"]) + 50.0
+	var beside := kw + _long(f, title) < room
+	_top = 52.0 if keys.is_empty() or beside else 82.0
+	if _finger >= 0.0 and beside:        # the read-out names them itself, and needs the room
+		keys = []
+	if _finger < 0.0:
+		_word(f, Vector2(22, 33), title, R.SOFT, HORIZONTAL_ALIGNMENT_LEFT, room)
+	var kx := 22.0 + room - kw if beside else 22.0
+	for s in keys:
+		var ky := 26.0 if beside else 58.0
+		if s.get("dash", false):
+			draw_dashed_line(Vector2(kx, ky), Vector2(kx + 22, ky), s["color"], 3.0, 6.0)
 		else:
-			xs = _fmt_val(xv)
-		draw_string(f, Vector2(x - 40, size.y - 13), xs,
-			HORIZONTAL_ALIGNMENT_CENTER, 80, FS, C_TICK)
+			draw_line(Vector2(kx, ky), Vector2(kx + 22, ky), s["color"], 5.0, true)
+		_word(f, Vector2(kx + 30, 33.0 if beside else 65.0), s["label"], R.CREAM)
+		kx += _long(f, s["label"]) + 50.0
 
-	# Zero line (gap charts).
-	if ylo < 0.0 and yhi > 0.0:
-		var zy := PAD_T + (1.0 - (0.0 - ylo) / yspan) * h
-		draw_line(Vector2(PAD_L, zy), Vector2(size.x - PAD_R - lw, zy),
-			C_AXIS, 2.0)
-
-	# Legend lives in its own right-hand gutter (never over the plot).
-	var li := 0
-	for s in points:
-		var col: Color = s.get("color", R.CREAM)
-		var wide := bool(s.get("wide", false))
-		var prev := Vector2.ZERO
-		var first := true
-		for p in s["pts"]:
-			var px := PAD_L + (float(p["x"]) - xlo) / xspan * w
-			var py := PAD_T + (1.0 - (float(p["y"]) - ylo) / yspan) * h
-			var pt := Vector2(px, py)
-			if not first:
-				draw_line(prev, pt, Color(col.r, col.g, col.b,
-					1.0 if wide else 0.8), 5.0 if wide else 3.0, true)
-			prev = pt
-			first = false
-		var lbl := String(s.get("label", ""))
-		if lbl != "" and lw > 0.0:
-			var ly := PAD_T + 6.0 + li * 28.0
-			if ly < size.y - PAD_B:
-				var lx := size.x - lw + 2.0
-				draw_rect(Rect2(lx, ly - 10, 18, 6), col, true)
-				draw_string(f, Vector2(lx + 26, ly), lbl,
-					HORIZONTAL_ALIGNMENT_LEFT, lw - 34.0, FS, R.CREAM)
-				li += 1
+	_scale()
+	var ticks := _ticks()
+	_left = 34.0
+	for v in ticks:
+		_left = maxf(_left, _long(f, _tick(v)) + 30.0)
+	var right := size.x - _right
+	var low := size.y - PAD_B
+	for v in ticks:
+		var y := _py(v)
+		if y < _top - 1.0 or y > low + 1.0:
+			continue
+		draw_line(Vector2(_left, y), Vector2(right, y), GRID, 2.0)
+		_word(f, Vector2(4, y + 7), _tick(v), R.SOFT, HORIZONTAL_ALIGNMENT_RIGHT, _left - 14.0)
+	draw_line(Vector2(_left, low), Vector2(right, low), R.NIGHT_LINE, 2.0)
+	_below(f, low, right)
+	if _o.get("ends", false):
+		_names()
+	match mode:
+		"series": _lines()
+		"gap": _gap()
+		_: _dots(right)
+	if _finger >= 0.0:
+		_say(f, low)
 
 
-func _draw_bars(f: Font) -> void:
-	var n := points.size()
-	var best := INF if lower_is_better else -INF
-	var worst := -INF if lower_is_better else INF
-	for p in points:
-		var v := float(p["value"])
-		best = minf(best, v) if lower_is_better else maxf(best, v)
-		worst = maxf(worst, v) if lower_is_better else minf(worst, v)
-	if best == INF or best == -INF or absf(best) < 0.0001:
+## The scale of both sides.
+func _scale() -> void:
+	var all: Array = []
+	if mode == "line":
+		for p in points:
+			all.append(float(p["y"]))
+		_x = Vector2(0.4, maxf(points.size(), 3.0) + 0.6)
+		if _o.get("loose", false) and all.size() > 7:       # one spoiled lap must not flatten the rest
+			var s := all.duplicate()
+			s.sort()
+			var mid: float = s[s.size() / 2]
+			_cut = mid + maxf((mid - s[0]) * 2.5, 0.15)
+			all = all.map(func(v): return minf(v, _cut))
+		for k in ["ref", "usual"]:
+			if float(_o.get(k, INF)) < INF:
+				all.append(float(_o[k]))
+	else:
+		_x = Vector2(INF, -INF)
+		for s in points:
+			for p in s["pts"]:
+				_x = Vector2(minf(_x.x, p["x"]), maxf(_x.y, p["x"]))
+				all.append(float(p["y"]))
+		if _o.get("x", "") == "parts":
+			_x = Vector2(0, 1)
+	var lo: float = all.min()
+	var hi: float = all.max()
+	if _o.get("places", false):
+		_y = Vector2(0.7, maxf(float(_o.get("many", 8)), hi) + 0.3)
 		return
-	var row_h := minf(46.0, (size.y - PAD_T - 14.0) / n)
-	var label_w := 110.0
-	var bar_w := size.x - 16.0 - PAD_R - label_w - 100.0
-	# Vertical grid under the bars.
-	for d in 5:
-		var gx := 16.0 + label_w + bar_w * (float(d) / 4.0)
-		draw_line(Vector2(gx, PAD_T - 4), Vector2(gx, PAD_T + n * row_h), C_GRID, 2.0)
-	for i in n:
+	if mode == "gap":
+		lo = minf(lo, 0.0)
+		hi = maxf(hi, 0.0)
+	var least := 3.0 if _o.get("whole", false) else (0.06 if mode == "gap" else (0.12 if mode == "line" else 1.0))
+	if hi - lo < least:
+		var c := (hi + lo) * 0.5
+		if mode == "gap":
+			hi = maxf(hi, least * 0.5)
+			lo = minf(lo, -least * 0.5)
+		else:
+			lo = c - least * 0.5
+			hi = c + least * 0.5
+	var air := (hi - lo) * 0.09
+	_y = Vector2(0.0 if lo == 0.0 and mode == "series" else lo - air, hi + air)
+
+
+func _below(f: Font, low: float, right: float) -> void:
+	var what := String(_o.get("x", "lap"))
+	if what == "parts":
+		for z in 5:
+			var x := _px(z * 0.25)
+			if x >= _left - 1.0 and x <= right + 1.0:
+				draw_line(Vector2(x, _top), Vector2(x, low), Color(R.CREAM, 0.16), 2.0)
+			if z < 4:
+				var a := maxf(_left, x)
+				var b := minf(right, _px((z + 1) * 0.25))
+				var t := "part %d" % (z + 1)
+				var more := t + "   " + String(_o["parts"][z]) if _o.has("parts") else t
+				if b - a > _long(f, more) + 8.0:
+					t = more
+				if b - a > _long(f, t):
+					_word(f, Vector2(a, size.y - 13), t, R.SOFT, HORIZONTAL_ALIGNMENT_CENTER, b - a)
+		return
+	# Laps, races or rounds: whole numbers, the last one always named.
+	var free := 0.0                      # words stop here, so the next one starts after it
+	if view.x == 0.0 and _x.x == 0.0:
+		_word(f, Vector2(_left - 14.0, size.y - 13), "start")
+		free = _left - 14.0 + _long(f, "start") + 12.0
+	var first := maxi(1, ceili(maxf(_x.x, _x.x + view.x * (_x.y - _x.x))))
+	var last := floori(minf(_x.y, _x.x + view.y * (_x.y - _x.x)))
+	if mode == "line":
+		last = mini(last, points.size())
+	var name := what + " "
+	var step := maxi(1, ceili((last - first + 1) * (_long(f, str(last)) + 34.0) / maxf(1.0, _wide() - _long(f, name))))
+	for s in [2, 5, 10, 20, 25, 50, 100]:
+		if step > 1 and step <= s:
+			step = s
+			break
+	var k := first
+	while k <= last:
+		var x := _px(k)
+		draw_line(Vector2(x, low), Vector2(x, low + 6), R.NIGHT_LINE, 2.0)
+		for t in [name + str(k), str(k)] if name != "" else [str(k)]:
+			var at := maxf(6.0, x - _long(f, t) * 0.5)
+			if at >= free and at + _long(f, t) <= size.x - 4.0:
+				_word(f, Vector2(at, size.y - 13), t)
+				free = at + _long(f, t) + 12.0
+				name = ""
+				break
+		k = (k / step + 1) * step if step > 1 else k + 1
+
+
+## A line, cut to what is on show.
+func _poly(pts: Array, col: Color, w: float) -> void:
+	var out := PackedVector2Array()
+	var right := size.x - _right
+	for i in pts.size():
+		var q := Vector2(_px(pts[i]["x"]), _py(pts[i]["y"]))
+		if i > 0:
+			var o := Vector2(_px(pts[i - 1]["x"]), _py(pts[i - 1]["y"]))
+			for edge in [_left, right]:
+				if (o.x < edge) != (q.x < edge):
+					out.append(o.lerp(q, (edge - o.x) / (q.x - o.x)))
+		if q.x >= _left - 0.5 and q.x <= right + 0.5:
+			out.append(q)
+	if out.size() > 1:
+		draw_polyline(out, col, w, true)
+
+
+func _lines() -> void:
+	var order := points.duplicate()
+	order.reverse()                    # the first one is the subject: on top
+	for s in order:
+		_poly(s["pts"], s["color"], 4.5 if s.get("wide", false) else 3.0)
+		if s["pts"].size() <= 24 and not _o.get("ends", false):
+			for p in s["pts"]:
+				var q := Vector2(_px(p["x"]), _py(p["y"]))
+				if q.x >= _left - 1.0 and q.x <= size.x - _right + 1.0:
+					draw_circle(q, 6.0, s["color"], true, -1.0, true)
+
+
+## Each line's name in the margin, level with its end. Close ones make room.
+func _names() -> void:
+	var by := points.duplicate()
+	by.sort_custom(func(a, b): return _py(a["pts"][-1]["y"]) < _py(b["pts"][-1]["y"]))
+	var low := size.y - PAD_B
+	var at: Array = []
+	for i in by.size():
+		at.append(maxf(_py(by[i]["pts"][-1]["y"]), _top if i == 0 else at[i - 1] + 23.0))
+	for i in range(by.size() - 1, -1, -1):
+		at[i] = minf(at[i], low if i == by.size() - 1 else at[i + 1] - 23.0)
+	for i in by.size():
+		var me: bool = by[i].get("wide", false)
+		var x := size.x - _right + 12.0
+		if not _o.get("places", false):
+			draw_circle(Vector2(x + 5, at[i]), 5.0, by[i]["color"], true, -1.0, true)
+			x += 16.0
+		draw_string(R.figures(me), Vector2(x, at[i] + 7), by[i]["label"], HORIZONTAL_ALIGNMENT_LEFT, -1, FS, R.CREAM if me else R.SOFT)
+
+
+## Behind is above the line and pink, ahead is below it and teal.
+func _gap() -> void:
+	var pts: Array = points[0]["pts"]
+	var zero := _py(0.0)
+	var right := size.x - _right
+	for i in range(1, pts.size()):
+		var a := Vector2(_px(pts[i - 1]["x"]), _py(pts[i - 1]["y"]))
+		var b := Vector2(_px(pts[i]["x"]), _py(pts[i]["y"]))
+		if b.x <= _left or a.x >= right or b.x - a.x < 0.01:
+			continue
+		if a.x < _left:
+			a = a.lerp(b, (_left - a.x) / (b.x - a.x))
+		if b.x > right:
+			b = a.lerp(b, (right - a.x) / (b.x - a.x))
+		var up := (a.y + b.y) * 0.5 < zero
+		var col := Color(R.PINK if up else R.TEAL_TEXT, 0.34)
+		draw_rect(Rect2(a.x, minf(zero, (a.y + b.y) * 0.5), b.x - a.x + 0.6, absf(zero - (a.y + b.y) * 0.5)), col)
+	draw_line(Vector2(_left, zero), Vector2(right, zero), R.SOFT, 2.0)
+	_poly(pts, R.CREAM, 3.5)
+
+
+func _dots(right: float) -> void:
+	var col := func(i: int) -> Color: return points[i].get("color", R.CREAM)
+	for k in [["usual", R.SOFT], ["ref", R.SUN]]:
+		var v := float(_o.get(k[0], INF))
+		if v < INF and (k[0] == "usual" or not _o.get("steps", false) or _o.has("since")):
+			draw_dashed_line(Vector2(_left, _py(v)), Vector2(right, _py(v)), k[1], 2.0, 9.0)
+	if _o.get("steps", false):           # your best so far, as it came down
+		var best := INF
+		var way: Array = []
+		for i in points.size():
+			var y := float(points[i]["y"])
+			if y < best:
+				if best < INF:
+					way.append({"x": i + 1.0, "y": minf(best, _cut)})
+				best = y
+				way.append({"x": i + 1.0, "y": minf(best, _cut)})
+		way.append({"x": _x.y, "y": best})
+		_poly(way, R.SUN, 3.5)
+	elif not _o.get("loose", false):
+		var way: Array = []
+		for i in points.size():
+			way.append({"x": i + 1.0, "y": points[i]["y"]})
+		_poly(way, R.NIGHT_LINE.lerp(R.SOFT, 0.5), 3.0)
+	var r := clampf(_wide() / (points.size() * (view.y - view.x)) * 0.32, 4.0, 8.0)
+	for i in points.size():
+		var y := float(points[i]["y"])
+		var q := Vector2(_px(i + 1.0), _py(minf(y, _cut) if _o.get("loose", false) else y))
+		if q.x < _left - 1.0 or q.x > right + 1.0:
+			continue
+		if y > _cut and _o.get("loose", false):          # off the scale: an open mark on the edge
+			draw_polyline(PackedVector2Array([q + Vector2(-r, r * 0.6), q + Vector2(0, -r * 0.7), q + Vector2(r, r * 0.6)]), col.call(i), 2.5, true)
+			continue
+		draw_circle(q, r + 2.0, R.NIGHT_UP, true, -1.0, true)
+		draw_circle(q, r, col.call(i), true, -1.0, true)
+
+
+## What the graph says under your finger.
+func _say(f: Font, low: float) -> void:
+	var x := _x.x + _finger * (_x.y - _x.x)
+	var t := ""
+	if _o.has("say"):
+		t = _o["say"].call(x)
+	elif mode == "line":
+		var i := clampi(roundi(x) - 1, 0, points.size() - 1)
 		var p: Dictionary = points[i]
+		x = i + 1.0
+		t = String(p.get("say", "%s %d: %s" % [_o.get("x", "lap"), i + 1, _tick(p["y"]) if _o.get("places", false) else Game.fmt_time(p["y"])]))
+		draw_arc(Vector2(_px(x), _py(minf(float(p["y"]), _cut) if _o.get("loose", false) else float(p["y"]))), 12.0, 0, TAU, 28, R.CREAM, 2.5, true)
+	else:
+		var bits: Array = []
+		for s in points:
+			var v := _value(s["pts"], x)
+			if v < INF:
+				draw_circle(Vector2(_px(x), _py(v)), 8.0, R.NIGHT_UP, true, -1.0, true)
+				draw_circle(Vector2(_px(x), _py(v)), 6.0, s.get("color", R.CREAM), true, -1.0, true)
+				if mode == "gap":
+					bits.append("level" if absf(v) < 0.0005 else "%.3f s %s" % [absf(v), "behind" if v > 0.0 else "ahead"])
+				else:
+					bits.append(("%s " % s["label"] if points.size() > 1 else "") + (R.ordinal(roundi(v)) if _o.get("places", false) else "%d%s" % [roundi(v), _o.get("suffix", "")]))
+		t = "part %d:  " % (clampi(int(x * 4.0), 0, 3) + 1) if _o.get("x", "") == "parts" else "%s %d:  " % [_o.get("x", "lap"), roundi(x)]
+		t += ",  ".join(bits)
+	draw_line(Vector2(_px(x), _top), Vector2(_px(x), low), Color(R.CREAM, 0.5), 2.0)
+	# In the title's place, so it never covers the lines.
+	var w := minf(_long(f, t) + 28.0, size.x - 84.0)
+	draw_style_box(R.flat(R.CREAM, 14), Rect2(14, 8, w, 36))
+	_word(f, Vector2(28, 33), t, R.NIGHT, HORIZONTAL_ALIGNMENT_LEFT, w - 20.0)
+
+
+func _value(pts: Array, x: float) -> float:
+	if _o.get("x", "") != "parts":
+		for p in pts:
+			if roundi(p["x"]) == roundi(x):
+				return p["y"]
+		return INF
+	for i in range(1, pts.size()):
+		if float(pts[i]["x"]) >= x:
+			var a: Dictionary = pts[i - 1]
+			var b: Dictionary = pts[i]
+			return lerpf(a["y"], b["y"], clampf((x - a["x"]) / maxf(b["x"] - a["x"], 0.00001), 0, 1))
+	return pts[-1]["y"] if not pts.is_empty() else INF
+
+
+## Shorter is quicker: every bar is how far that one is from the best.
+func _bars(f: Font) -> void:
+	var best := INF
+	var worst := 0.0
+	var names := 60.0
+	for p in points:
+		best = minf(best, p["value"])
+		worst = maxf(worst, p["value"])
+		names = maxf(names, _long(f, p["label"]) + 20.0)
+	var h := minf(54.0, (size.y - 62.0) / points.size())
+	var most := size.x - 22.0 - names - 190.0
+	for i in points.size():
+		var p: Dictionary = points[i]
+		var y := 52.0 + i * h
 		var v := float(p["value"])
-		var y := PAD_T + i * row_h
-		var col: Color = p.get("color", R.CREAM)
-		var frac := (best / v) if lower_is_better else (v / best)
-		frac = clampf(frac, 0.05, 1.0)
-		draw_string(f, Vector2(16, y + row_h * 0.62), String(p["label"]),
-			HORIZONTAL_ALIGNMENT_LEFT, label_w - 8.0, FS, R.CREAM)
-		draw_rect(Rect2(16 + label_w, y + row_h * 0.18, bar_w, row_h * 0.55),
-			R.NIGHT_LINE, true)
-		draw_rect(Rect2(16 + label_w, y + row_h * 0.18, bar_w * frac, row_h * 0.55),
-			col, true)
-		# Best-in-set marker.
-		if absf(v - best) < 0.0005:
-			draw_rect(Rect2(16 + label_w - 4, y + row_h * 0.18, 2, row_h * 0.55),
-				R.SUN, true)
-		draw_string(f, Vector2(16 + label_w + bar_w + 8, y + row_h * 0.62),
-			(_fmt_val(v) if value_suffix == "" else "%.2f" % v), HORIZONTAL_ALIGNMENT_LEFT, -1, FS, R.CREAM)
+		_word(f, Vector2(22, y + h * 0.5 + 7), p["label"], R.CREAM)
+		var w := 6.0 + most * (v - best) / maxf(worst - best, 0.001)
+		draw_style_box(R.flat(p.get("color", R.CREAM), 5), Rect2(22 + names, y + h * 0.5 - minf(11.0, h * 0.3), w, minf(22.0, h * 0.6)))
+		_word(f, Vector2(22 + names + w + 12, y + h * 0.5 + 7), Game.fmt_time(v) if v - best < 0.0005 else "+%.3f" % (v - best), R.CREAM)

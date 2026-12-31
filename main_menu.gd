@@ -129,7 +129,8 @@ func _side(parent: Node, title: String, note: String, to: String) -> void:
 	R.label(v, note, R.T_SMALL, R.SOFT).clip_text = true
 
 
-## One circuit a day, the same for everyone.
+## One circuit a day, the same for everyone. The card drives it, the strip on it
+## opens everyone's times.
 func _daily(parent: Node) -> void:
 	var i := Game.daily_map()
 	var m: Dictionary = Game.MAPS[i]
@@ -141,29 +142,50 @@ func _daily(parent: Node) -> void:
 	R.grow(b, true)
 	b.tooltip_text = "today's circuit"
 	var t := P.Track.new(m, R.CREAM, 10.0)
-	t.set_anchors_preset(Control.PRESET_FULL_RECT)
-	t.offset_left = 24
-	t.offset_right = -24
-	t.offset_top = 16
-	t.offset_bottom = -92
-	b.add_child(t)
-	var v := R.col(b, -4)
+	b.add_child(R.fill(t, 24, 14, 24, 138))
+	var l := R.label(b, "today: %s" % m["name"], 30, R.CREAM, true)
+	l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	l.offset_left = 24
+	l.offset_top = -134
+	l.offset_bottom = -92
+
+	var r := R.line(b, func():
+		load("res://ui/best_times.gd").open(self, i, Callable(), true), 78, R.NIGHT_LINE)
+	var strip := r.get_parent() as Button
+	R.style_button(strip, R.NIGHT_LINE, 20)
+	strip.tooltip_text = "today's times"
+	strip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	strip.offset_left = 10
+	strip.offset_right = -10
+	strip.offset_top = -88
+	strip.offset_bottom = -10
+	R.fill(r, 16, 0, 12, 0)
+	var v := R.col(r, -5)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	v.offset_left = 24
-	v.offset_right = -14
-	v.offset_top = -86
-	R.label(v, "today: %s" % m["name"], 30, R.CREAM, true)
-	_today = R.label(v, "one circuit a day, the same for everyone", R.T_SMALL, R.SOFT)
+	R.grow(v)
+	_today = R.label(v, "today's times", R.T_BODY, R.CREAM, true)
+	_today.add_theme_font_override("font", R.figures(true))
 	_today.clip_text = true
+	var under := R.label(v, "who is quickest?", R.T_SMALL, R.CREAM)
+	under.clip_text = true
+	var a := P.arrow(1.0)
+	a.custom_minimum_size.x = 26
+	r.add_child(a)
 	var api := get_node_or_null("/root/Api")
 	if api == null:
 		return
 	api.daily_loaded.connect(func(nm, _day, data):
-		if nm != m["name"] or not is_instance_valid(_today) or data.is_empty():
+		if nm != m["name"] or not is_instance_valid(_today) or not api.reached:
 			return
-		_today.text = "today's best is %s, by %s" % [Game.fmt_time(float(data[0].get("time_seconds", 0.0))),
-			load("res://ui/others.gd").shown(data[0].get("player_name", ""))])
+		if data.is_empty():
+			under.text = "none yet. be the first"
+			return
+		var at: int = load("res://ui/best_times.gd").place(data, String(api.my_uid()))
+		_today.text = "1st %s, %s" % [Game.fmt_time(float(data[0].get("time_seconds", 0.0))),
+			"you" if at == 0 else load("res://ui/others.gd").shown(data[0].get("player_name", ""))]
+		under.text = ("you lead. see all %d" % data.size() if at == 0 else "you are %s of %d" % [R.ordinal(at + 1), data.size()]) if at >= 0 \
+			else "%d time%s today, none of yours yet" % [data.size(), "" if data.size() == 1 else "s"])
 	api.fetch_daily_leaderboard(String(m["name"]), Game.daily_day())
 
 

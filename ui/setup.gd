@@ -36,6 +36,7 @@ var _segs: Control
 var _list: Control
 var _look := 0                    # the ship being looked at; it may be locked
 var _extra: Label
+var _times: Button
 
 
 func _ready() -> void:
@@ -57,9 +58,11 @@ func _ready() -> void:
 		R.button(head, "trails", _trails, R.NIGHT_UP, Vector2(130, R.TOUCH))
 		R.button(head, "%d stars" % D.stars(), _trails, R.NIGHT_UP, Vector2(170, R.TOUCH))
 	elif kind == "trial":
-		R.button(head, "ghosts", _ghosts, R.NIGHT_UP, Vector2(160, R.TOUCH))
+		_times = R.button(head, "", func():
+			load("res://ui/best_times.gd").open(self, Game.selected_map, Callable(), _today()), R.NIGHT_UP, Vector2(210, R.TOUCH))
+		R.button(head, "ghosts", _ghosts, R.NIGHT_UP, Vector2(130, R.TOUCH))
 	if kind in ["race", "trial"]:
-		R.button(head, "options", _options, R.NIGHT_UP, Vector2(170, R.TOUCH))
+		R.button(head, "options", _options, R.NIGHT_UP, Vector2(140, R.TOUCH))
 	var tall := R.tall(self)
 	if tall:
 		var sc := R.scroll(body)
@@ -244,6 +247,8 @@ func _refresh() -> void:
 	_ship_name.text = P.ship_name(_look)
 	_ship_about.text = String(Game.CHARACTERS[_look]["tag"]).to_lower() if open \
 		else "locked. " + Game.ship_unlock_hint(_look).to_lower()
+	if _times:
+		_times.text = "today's times" if _today() else "best times"
 	var f := P.ship_feel(_look)
 	for i in 3:
 		_bars[i].put(f[i])
@@ -253,7 +258,8 @@ func _refresh() -> void:
 		_segs.queue_redraw()
 	if _extra and kind == "trial":
 		var every: int = Game.cfg_alt_laps
-		_extra.text = "as many laps as you like%s" % ("" if every == 0 else ", with a new ship every %s" % ("lap" if every == 1 else "%d laps" % every))
+		_extra.text = "%sas many laps as you like%s" % ["racing %s, %s. " % [Game.dl_ghost_who, Game.fmt_time(float(Game.dl_ghost["best_lap"]))]
+			if Prefs.ghost_pick and Game.dl_ghost.has("best_lap") and Game.dl_ghost_map == m["name"] else "", "" if every == 0 else ", with a new ship every %s" % ("lap" if every == 1 else "%d laps" % every)]
 	elif _extra:
 		_extra.text = "%d laps%s" % [laps if laps > 0 else Game.race_laps(m),
 			", after %s of qualifying" % Game.fmt_quali(quali) if quali > 0.0 else ""]
@@ -366,7 +372,11 @@ static func driving(v: Node) -> void:
 
 
 func _ghosts() -> void:
-	load("res://ui/best_times.gd").open(self, Game.selected_map)
+	load("res://ui/ghosts.gd").open(self, Game.selected_map, _refresh)
+
+
+static func _today() -> bool:
+	return Game.selected_map == Game.daily_map()
 
 
 func start() -> void:
