@@ -18,6 +18,7 @@ const BOLT_SWERVE := 150.0    # sideways, px/s: a good move dodges it
 const REACH := {D.BOLT: 1400.0, D.INSIDE: 1100.0, D.BORROW: 1100.0}      # a zap gets there in its life
 const PASS_TIME := 6.5
 const PASS_REACH := 900.0
+const AIMED := [D.BOLT, D.INSIDE, D.BORROW, D.PASS]      # these need somebody to land on
 const PASS_GIFT := 0.6         # handing it over gives a push
 const PAINT_LIFE := 7.0
 const KERB_HALF := 5.0
@@ -482,7 +483,7 @@ func use_item(s) -> void:
 	if s in done:
 		return
 	var held: int = s.item
-	if held in [D.BOLT, D.INSIDE, D.BORROW, D.PASS] and _target(s, held) == null:
+	if held in AIMED and _target(s, held) == null:
 		if s == you:
 			nobody.emit()
 		return                                 # nobody to use it on: keep it
@@ -919,8 +920,37 @@ func paint(ci: CanvasItem) -> void:
 	for s in ships:
 		if _seen(s.global_position):
 			_draw_around(ci, s, still)
+	_draw_aim(ci, still)
 	for s in _sparks:
 		ci.draw_circle(s[0], 3.2, Color(s[2], clampf(s[3] * 2.5, 0, 1)))
+
+
+## Who the power-up in your hand would land on now, or null.
+func aim():
+	return _target(you, you.item) if you.item in AIMED and not you in done else null
+
+
+## Four corners around that ship, in the colour of the power-up.
+func _draw_aim(ci: CanvasItem, still: bool) -> void:
+	var to = aim()
+	if to == null or not _seen(to.global_position):
+		return
+	var r := 52.0 if still else 52.0 + 4.0 * sin(_clock * 7.0)
+	for k in 4:
+		var way := Vector2.from_angle(PI * 0.25 + k * PI * 0.5)
+		var at: Vector2 = to.global_position + way * r * 1.25
+		var arms := PackedVector2Array([at - Vector2(signf(way.x) * 24.0, 0), at, at - Vector2(0, signf(way.y) * 24.0)])
+		ci.draw_polyline(arms, R.NIGHT, 13.0, true)
+		ci.draw_polyline(arms, D.ITEM_COL[you.item].lerp(R.CREAM, 0.25), 7.0, true)
+
+
+## Where power-ups lie on the road now, one place for each row that has any.
+func waiting_boxes() -> Array:
+	var out: Array = []
+	for row in rows:
+		if row.any(func(p): return p["back"] <= 0.0):
+			out.append(track.get_centerline()[int(row[0]["idx"])])
+	return out
 
 
 ## Only what is on the screen, or nearly, gets drawn.

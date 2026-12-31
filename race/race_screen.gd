@@ -16,6 +16,7 @@ const TIMES := preload("res://ui/best_times.gd")
 const HINTS := preload("res://ui/hints.gd")
 const CHART := preload("res://ui/chart.gd")
 const MINIMAP := preload("res://ui/race_minimap.gd")
+const NUMBERS := preload("res://race/numbers.gd")
 
 var g
 var kind := "race"                # race · quali · trial
@@ -24,18 +25,15 @@ var pause_on := false
 var results_on := false
 
 var _hud: Control
-var _card: PanelContainer          # top left, all of the next ones. "more numbers" gives it a ground
+var _data: NUMBERS                 # more numbers: the card, the list and all they say
+var _card: VBoxContainer           # without them, a few free words: all of the next ones
 var _big: Label                    # your place, or the lap clock in a time trial
-var _gap: Label                    # more numbers: how far off your best lap, live. Not in a race
-var _gap_to: Label                 # says what it is measured against
-var _speed := ""                   # more numbers: beside the lap clock, in the middle
 var _under: Label
 var _day: Label                    # today's circuit: the best time of everyone
-var _parts: Control                # more numbers: four marks that fill as you go
 var _near: Label                   # who is just ahead and just behind
-var _record: Label                 # more numbers
 var _mid: Label                    # lap, or what is left of the session
 var _clock: Label                  # this lap, running
+var _fits: Label                   # more numbers: laps left, or your last one
 var _say: Label
 var _news: Label                   # quieter line under it (the race talks here)
 var _board: Label
@@ -43,7 +41,6 @@ var _count: Label
 var _pause_btn: Button
 var _again_btn: Button             # quali and trial: straight to a fresh lap
 var _map: MINIMAP
-var _map_up := true                # beside the buttons, not under them
 var _hints: HINTS
 var _sheet: Control
 var _details: Control
@@ -65,33 +62,18 @@ func build() -> void:
 	_hud = Control.new()
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hud)
-	_card = PanelContainer.new()
+	_card = R.col(_hud, 0)
 	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud.add_child(_card)
-	var v := R.col(_card, 0)
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var first := R.row(v, 10)
-	_big = _text(76, R.CREAM, true, false, first)
-	var beside := R.col(first, -8)
-	beside.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	beside.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	beside.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_gap = _text(R.T_BIG, R.CREAM, true, false, beside)
-	_gap_to = _text(R.T_SMALL, R.SOFT, false, false, beside)
-	for l in [_gap, _gap_to]:
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var second := R.row(v, 10)
-	_under = _text(R.T_BODY, R.CREAM, false, false, second)
-	_parts = P.Glyph.new(_draw_parts)
-	_parts.custom_minimum_size.y = 46
-	v.add_child(_parts)
-	_day = _text(R.T_SMALL, R.SUN, false, false, v)
-	_near = _text(R.T_SMALL, R.CREAM, false, false, v)
-	_record = _text(R.T_SMALL, R.SOFT, false, false, v)
-	for l in [_day, _near, _record]:          # a long name ends in dots, it never widens the card
+	_big = _text(76 if kind == "trial" else 96, R.CREAM, true, false, _card)
+	_under = _text(R.T_BODY, R.CREAM, false, false, _card)
+	_day = _text(R.T_SMALL, R.SUN, false, false, _card)
+	_near = _text(R.T_SMALL, R.CREAM, false, false, _card)
+	for l in [_day, _near]:                   # a long name ends in dots, it never widens this
 		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_card.custom_minimum_size.x = 440.0
 	_mid = _text(60 if kind == "quali" else R.T_BIG, R.CREAM, kind == "quali", true)
 	_clock = _text(R.T_BODY, R.CREAM, false, true)
+	_fits = _text(R.T_BODY, R.CREAM, false, true)
 	_say = _text(40, R.CREAM, true, true)
 	_news = _text(R.T_BODY, R.CREAM, false, true)
 	_board = _text(R.T_SMALL)
@@ -104,13 +86,19 @@ func build() -> void:
 	_board.add_theme_stylebox_override("normal", back)
 	_count = _text(190, R.CREAM, true, true)
 	_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	for l in [_big, _under, _clock, _mid, _board, _near, _gap, _day, _record]:
+	for l in [_big, _under, _clock, _fits, _mid, _board, _near, _day]:
 		l.add_theme_font_override("font", R.figures(l == _big or (l == _mid and kind == "quali")))
 
 	_map = MINIMAP.new()
 	_hud.add_child(_map)
 	_map.setup(g.track)
 	_map.racers = g.racers
+
+	_data = NUMBERS.new()
+	_data.g = g
+	_data.kind = kind
+	_hud.add_child(_data)
+	_data.build()
 
 	_pause_btn = R.button(_hud, "", func(): pause(true), Color(R.NIGHT, 0.85), Vector2(R.TOUCH, R.TOUCH))
 	_pause_btn.focus_mode = Control.FOCUS_NONE
@@ -119,19 +107,17 @@ func build() -> void:
 	if kind == "trial":
 		_big.text = Game.fmt_time(0.0)
 	if kind != "race":
-		_again_btn = R.button(_hud, "new lap", fresh_lap, Color(R.NIGHT, 0.85), Vector2(150, R.TOUCH))
+		_again_btn = R.button(_hud, "new\nlap" if touch else "new\nlap (r)", fresh_lap, Color(R.NIGHT, 0.85), Vector2(R.TOUCH, R.TOUCH), R.T_SMALL)
 		_again_btn.focus_mode = Control.FOCUS_NONE
-		if not touch:
-			_again_btn.text = "new lap (r)"
-			_again_btn.custom_minimum_size.x = 168
+		_again_btn.accessibility_name = "new lap"
+		_again_btn.add_theme_constant_override("line_spacing", -6)
 
 	_hints = HINTS.new()
 	_hints.touch = touch
 	add_child(_hints)
 	get_viewport().size_changed.connect(_layout)
-	_card.resized.connect(_seat_words)
 	_dress()
-	_card.visible = not Prefs.more_numbers      # no empty box during the countdown
+	_data.visible = false                       # no empty box during the countdown
 	_board.visible = false
 
 
@@ -149,31 +135,16 @@ func _text(size: int, col := R.CREAM, bold := false, centre := false, on: Node =
 	return l
 
 
-## With "more numbers" the corner is one small card on its own ground. Without,
-## the same words stand free. The switch is in settings, also during a pause.
+## With "more numbers" there is a card and a list. Without, a few free words. The
+## switch is in settings, also during a pause.
 func _dress() -> void:
 	var data: bool = Prefs.more_numbers
-	_speed = ""
-	var ground: StyleBox = StyleBoxEmpty.new()
-	if data:
-		ground = R.flat(Color(R.NIGHT, 0.9), 22)
-		ground.content_margin_left = 18
-		ground.content_margin_right = 18
-		ground.content_margin_top = 4
-		ground.content_margin_bottom = 12
-	_card.add_theme_stylebox_override("panel", ground)
-	_card.custom_minimum_size.x = (330.0 if kind == "trial" else 300.0) if data else 440.0
-	_big.add_theme_font_size_override("font_size", 52 if data else (76 if kind == "trial" else 96))
-	for c in [_parts, _record]:
-		c.visible = data
-	_gap.get_parent().visible = data
-	_gap.visible = kind != "race"
-	if kind == "race":                     # there it holds "of 8", beside your place
-		var beside: Control = _gap_to.get_parent()
-		beside.size_flags_vertical = Control.SIZE_SHRINK_END
-		_gap_to.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		_gap_to.add_theme_font_size_override("font_size", R.T_BODY)
-	_under.get_parent().visible = not data or kind != "race"
+	_card.visible = not data
+	_data.visible = data and _data.visible
+	_fits.visible = data
+	_board.visible = false
+	_clock.add_theme_font_override("font", R.figures(data and kind != "trial"))
+	_clock.add_theme_font_size_override("font_size", 30 if data else R.T_BODY)
 	_layout()
 
 
@@ -184,60 +155,53 @@ func _layout() -> void:
 	var l := maxf(34.0, s.x + 8)
 	var t := maxf(18.0, s.y + 6)
 	var r := vs.x - maxf(34.0, s.z + 8)
-	var tall := R.tall(_hud)
-	_card.position = Vector2(l, t - (0 if Prefs.more_numbers else 14))
+	_card.position = Vector2(l, t - 14)
 	_card.reset_size()
-	var top := t + (100.0 if tall and kind != "race" else 0.0)
-	_mid.position = Vector2(vs.x * 0.5 - 200, top - (8 if kind == "quali" else 0))
-	_mid.size = Vector2(400, 60)
-	_clock.position = Vector2(vs.x * 0.5 - 200, top + (62 if kind == "quali" else 44))
-	_clock.size = Vector2(400, 40)
-	_seat_words()
 	_count.size = vs
 	_pause_btn.position = Vector2(r - R.TOUCH, t)
 	if _again_btn:
-		_again_btn.position = Vector2(r - R.TOUCH - 12 - _again_btn.custom_minimum_size.x, t)
-	var buttons: float = _again_btn.position.x if _again_btn else _pause_btn.position.x
-	_map.seat(vs.x * 0.5 + 110.0, buttons, t, r)
-	_map_up = _map.position.y < t + R.TOUCH
-	if kind == "trial" and _map_up and not tall:       # its line is the longest: keep it off the map
-		var left := minf(0.0, _map.position.x - 144.0 - vs.x * 0.5)
-		_mid.position.x += left
-		_clock.position.x += left
-	_board.position = Vector2(r - 236, maxf(t + R.TOUCH + 14, _map.position.y + _map.size.y + 6) if kind == "race" or not _map_up else t + R.TOUCH + 14)
+		_again_btn.position = Vector2(r - R.TOUCH, t + R.TOUCH + 8)
+	_map.seat(vs.x * 0.5 + 130.0, r - R.TOUCH, t)
+	_data.seat(l, r, t, maxf(t + 2.0 * R.TOUCH + 16, _map.position.y + _map.size.y + 8))
+	_board.position = Vector2(r - 236, _data.list.position.y)
+	var mid := vs.x * 0.5
+	if kind == "trial" and Prefs.more_numbers:       # its line is the longest: between the card and the map
+		mid = (_data.card.end.x + _map.position.x) * 0.5
+	var y := t - (8.0 if kind == "quali" else 0.0)
+	_mid.position = Vector2(mid - 200, y)
+	_mid.size = Vector2(400, 60)
+	y = t + (62.0 if kind == "quali" else 44.0)
+	_fits.position = Vector2(mid - 200, y)
+	_fits.size = Vector2(400, 36)
+	_clock.position = Vector2(mid - 200, y)
+	_clock.size = Vector2(400, 40)
+	_seat_words()
 	_hints.seat()
 
 
-## The big line and the quiet one under it: in the middle, but never over the
-## corner and never over your ship. On an iPad below the corner, else as far to the
-## right as it takes, and a bit smaller if the right side is close.
+## The big line and the quiet one under it: below the clock and above your ship,
+## which sits higher when you drive up the screen. Between the corner and the map,
+## smaller if that is tight; the quiet one has the room next to the list.
 func _seat_words() -> void:
 	var vs := get_viewport().get_visible_rect().size
-	var edge := _card.position.x + _card.size.x
+	var edge := _data.card.end.x
 	if not Prefs.more_numbers:                 # no ground there, so only its words count
 		edge = 0.0
 		for w in [_big, _under, _day, _near]:
 			if w.is_visible_in_tree() and w.text != "":
 				edge = maxf(edge, _card.position.x + minf(_wide(w), _card.size.x))
-	edge = edge + 18.0 if _card.visible and edge > 0.0 else 0.0
-	var y := maxf(vs.y * 0.21, _map.position.y + _map.size.y + 2.0 if _map_up else 0.0)
-	var end: float = _pause_btn.position.x + R.TOUCH
-	if kind != "trial" and _board.position.y < y + 94.0:
-		end = _board.position.x - 10.0
-	elif not _map_up:
-		end = _map.position.x - 10.0
-	var under := maxf(y, _card.position.y + _card.size.y + 10.0)
-	if edge > 0.0 and end - edge < 560.0 and under + 94.0 < vs.y * 0.5 - 60.0:
-		y = under
-		edge = 0.0
+	edge += 14.0
+	var y := _pause_btn.position.y + 138.0
 	for w in [_say, _news]:
 		var full: int = 40 if w == _say else R.T_BODY
+		var end: float = (_map.position.x if w == _say or y + 44.0 < _data.list.position.y else _data.list.position.x) - 10.0
 		w.add_theme_font_size_override("font_size", full)
-		if edge > 0.0:
-			w.add_theme_font_size_override("font_size", clampi(int(full * (end - edge) / maxf(1.0, _wide(w))), 24, full))
-		w.size = Vector2(vs.x, 56 if w == _say else 40)
-		var left: float = (vs.x - _wide(w)) * 0.5
-		w.position = Vector2(maxf(0.0, edge - left), y if w == _say else y + 54.0)
+		var px := clampi(int(full * (end - edge) / maxf(1.0, _wide(w))), R.T_SMALL, full)
+		w.add_theme_font_size_override("font_size", px)
+		w.size = Vector2(vs.x, 50 if w == _say else 34)
+		var half := _wide(w) * 0.5
+		var mid := clampf(vs.x * 0.5, edge + half, maxf(edge + half, end - half))
+		w.position = Vector2(mid - vs.x * 0.5, y if w == _say else y + 46.0)
 
 
 ## How wide its words really are. A label that may end in dots says almost nothing.
@@ -274,8 +238,8 @@ func countdown(n: int) -> void:
 
 func clock(t: float) -> void:
 	(_big if kind == "trial" else _clock).text = Game.fmt_time(t)
-	if kind != "trial":
-		_clock.text += _speed
+	if _data.lap:
+		_data.lap.text = _big.text
 
 
 static func who(r: Dictionary) -> String:
@@ -299,8 +263,10 @@ func draw_hud(order: Array, i: int, me: Dictionary) -> void:
 		return
 	var n := order.size()
 	var place := i + 1
+	var moved := false
 	if kind != "trial":
 		var has: bool = kind == "race" or float(me["best_lap"]) < INF
+		moved = _big.text != R.ordinal(place)
 		_big.text = R.ordinal(place) if has else ""
 		_big.visible = has
 		_big.add_theme_color_override("font_color", R.SUN if place == 1 and has else R.CREAM)
@@ -311,13 +277,14 @@ func draw_hud(order: Array, i: int, me: Dictionary) -> void:
 			_mid.text = "last lap" if lap == g._laps and g._laps > 1 else "lap %d of %d" % [lap, g._laps]
 			var a: String = g._gap_between(order[i - 1], me) if i > 0 else ""
 			var b: String = g._gap_between(me, order[i + 1]) if i < n - 1 else ""
-			_near.text = "\n".join([
-				"%s to %s" % [a.trim_prefix("+"), who(order[i - 1])] if a != "" else "",
-				"%s is %s behind" % [who(order[i + 1]), b.trim_prefix("+")] if b != "" else ""]).strip_edges()
+			if moved or _tick % 15 == 0:      # slow enough to read the last digit
+				_near.text = "\n".join([
+					"%s to %s" % [a.trim_prefix("+"), who(order[i - 1])] if a != "" else "",
+					"%s is %s behind" % [who(order[i + 1]), b.trim_prefix("+")] if b != "" else ""]).strip_edges()
 		"quali":
 			var mine := float(me["best_lap"])
 			_near.text = _to_beat(order, i, mine)
-			_under.text = _near.text if Prefs.more_numbers else ("best %s" % Game.fmt_time(mine) if mine < INF else "no lap yet")
+			_under.text = "best %s" % Game.fmt_time(mine) if mine < INF else "no lap yet"
 			if waiting:
 				_mid.text = "others finishing"
 				_mid.add_theme_color_override("font_color", R.CREAM)
@@ -333,24 +300,42 @@ func draw_hud(order: Array, i: int, me: Dictionary) -> void:
 		"trial":
 			var last := float(g._tt_laps[-1]) if not g._tt_laps.is_empty() else INF
 			_under.text = "your best %s" % Game.fmt_time(g._rec["best_lap"]) if float(g._rec["best_lap"]) < INF else "no lap yet"
-			_clock.text = ("last %s" % Game.fmt_time(last) if last < INF else "") + _speed
+			_clock.text = "last %s" % Game.fmt_time(last) if last < INF else ""
 			_mid.text = "lap %d" % (int(me["lap"]) + 1)
-	var data: bool = Prefs.more_numbers
-	_card.visible = true
-	_near.visible = _near.text != "" and not data      # the live order says it there
-	_day.text = g._daily_text.replace("today's best", "today") if data else g._daily_text
-	var mine: bool = _day.text.ends_with(", you")
-	_day.visible = _day.text != "" and not (data and mine and (kind == "race" or g._wr_who == "you"))
+	if kind == "race":
+		g.gaps.tick(order, i, g.race_time)
+	_tick += 1
+	if Prefs.more_numbers:
+		_data.visible = true
+		_data.update(order, i, me)
+		_fits.text = _data.fits
+		_clock.position.y = _fits.position.y + (0.0 if _fits.text == "" else 34.0)
+		if kind == "trial":
+			_clock.text = ""
+		if _tick % 6 == 0:
+			_map.paint(_data.tints())
+			_map.ring_at = _cost_at() if kind == "trial" else Vector2.INF
+	else:
+		_near.visible = _near.text != ""
+		_day.text = g._daily_text
+		_day.visible = _day.text != ""
+		if _tick % 6 == 0:
+			_map.paint([])
+			_map.ring_at = Vector2.INF
+			_board.visible = kind == "quali" and not Prefs.quali_hide_board
+			if _board.visible:
+				_board.text = _board_text(order)
+			_card.size.y = 0.0           # as small as its words
 	_lap_news(me)
 	_teach(me)
-	_tick += 1
-	if _tick % 6 == 0:
-		_board.visible = (kind == "quali" and not Prefs.quali_hide_board) or (kind == "race" and Prefs.more_numbers)
-		if _board.visible:
-			_board.text = _board_text(order)
-		if data:
-			_numbers()
-		_card.size.y = 0.0               # as small as its words
+
+
+## The corner that cost your last lap most, on the map.
+func _cost_at() -> Vector2:
+	if g._lap_cost.is_empty():
+		return Vector2.INF
+	var pts: PackedVector2Array = g.track.get_centerline()
+	return pts[int(CORNERS.all(Game.current_map())[g._lap_cost["k"]]["mid"] * pts.size()) % pts.size()]
 
 
 ## Qualifying has one question: which lap time do i need?
@@ -369,97 +354,15 @@ static func _short(r: Dictionary) -> String:
 	return "you" if r["is_player"] else OTHERS.short(r["name"], 12)
 
 
-## The leader and who you are fighting, not all eight. In qualifying their lap
-## times, which are the ones to beat; in a race how far they are from you.
+## Without more numbers: the leader and who you are fighting, with the lap times to beat.
 func _board_text(order: Array) -> String:
 	var out := PackedStringArray()
 	var me := order.find_custom(func(r): return r["is_player"])
 	for k in order.size():
-		if k > 0 and absi(k - me) > 1:
-			continue
-		var r: Dictionary = order[k]
-		var v := ""
-		if kind == "quali":
-			var b := float(r["best_lap"])
-			v = _word(b)
-		else:
-			v = _from_you(order[me], r, k < me) if k != me else ""
-		out.append("%s%d  %s  %s" % ["• " if r["is_player"] else "   ", k + 1, _short(r), v])
+		if k == 0 or absi(k - me) <= 1:
+			var r: Dictionary = order[k]
+			out.append("%s%d  %s  %s" % ["• " if r["is_player"] else "   ", k + 1, _short(r), _word(float(r["best_lap"]))])
 	return "\n".join(out)
-
-
-func _from_you(me: Dictionary, r: Dictionary, ahead: bool) -> String:
-	var gap: String = String(g._gap_text(r, me) if ahead else g._gap_text(me, r)).trim_prefix("+")
-	if gap == "":
-		return ""
-	if gap.ends_with("L"):
-		gap = "%s lap%s" % [gap.trim_suffix("L"), "" if gap == "1L" else "s"]
-	else:
-		gap = "%.2f" % float(gap)
-	return "%s %s" % [gap, "ahead" if ahead else "behind"]
-
-
-func _numbers() -> void:
-	_speed = "    %d km/h" % Game.kmh(g.player.velocity.length())
-	if kind == "race":
-		_gap_to.text = _under.text
-	else:
-		_to_best()
-	_record.text = _record_text()
-	_record.visible = _record.text != "" and not (kind == "race" and _day.visible)     # one line in a race
-	_parts.queue_redraw()
-
-
-func _to_best() -> void:
-	var off: float = g.gap_to_best()
-	_gap.text = "" if off >= INF else signed(off)
-	_gap.add_theme_color_override("font_color", R.TEAL_TEXT if off <= -0.005 else R.CREAM)
-	_gap_to.text = "to your best" if _gap.text != "" else ""
-
-
-## One line, and never the time that already stands above it.
-func _record_text() -> String:
-	if kind == "race" and g.sess_any_lap < INF:
-		return "fastest lap %s, %s" % [Game.fmt_time(g.sess_any_lap), _driver(g.sess_fast_id)]
-	if g._wr_who == "you":
-		return "record %s, you" % Game.fmt_time(g._wr_time)
-	if g._wr_who != "":
-		return "record %s, %s" % [Game.fmt_time(g._wr_time), g._wr_who]
-	if float(g._rec["any_best_lap"]) < float(g._rec["best_lap"]):       # a rival's, on this device
-		return "record %s, %s" % [Game.fmt_time(g._rec["any_best_lap"]), String(g._rec["any_name"])]
-	return "your best here %s" % Game.fmt_time(g._rec["best_lap"]) if kind != "trial" and float(g._rec["best_lap"]) < INF else ""
-
-
-## The lap in four parts: a mark fills while you drive its part. When you are
-## through it says how far off your best there you were, teal when you beat it, or
-## its time if there was none. The whole lap stays a moment longer.
-func _draw_parts(ci: Control, _c: Vector2) -> void:
-	var me: Dictionary = g._player_entry()
-	if me.is_empty():
-		return
-	var out := bool(me.get("skip_lap", false)) or int(me["lap"]) < 0
-	var on := int(me["zone"])
-	var whole: bool = on == 0 and g._lap_flash > 0.0
-	var w: float = (ci.size.x + 8.0) / g.ZONES
-	var font := R.figures()
-	for z in g.ZONES:
-		var bar := Rect2(z * w, 9, w - 8.0, 8)
-		ci.draw_style_box(R.flat(R.NIGHT_LINE, 4), bar)
-		if out:
-			continue
-		if whole or z < on:
-			var off := float(g.p_off[z])
-			var better := off <= -0.005
-			ci.draw_style_box(R.flat(R.TEAL_TEXT if better else R.SOFT, 4), bar)
-			ci.draw_string(font, Vector2(z * w, 40), "%.2f" % g.p_splits[z] if not is_finite(off) else signed(off),
-				HORIZONTAL_ALIGNMENT_CENTER, w - 8.0, 21, R.TEAL_TEXT if better else R.CREAM)
-		elif z == on:
-			bar.size.x = maxf(8.0, bar.size.x * clampf(float(me["prev_s"]) * g.ZONES - z, 0.0, 1.0))
-			ci.draw_style_box(R.flat(R.SOFT, 4), bar)
-
-
-static func signed(v: float) -> String:
-	return ("+%.2f" if v >= 0.005 else ("−%.2f" if v <= -0.005 else "%.2f")) % absf(v)
 
 
 static func _driver(id: int) -> String:
@@ -484,10 +387,6 @@ func _lap_news(me: Dictionary) -> void:
 	else:                                # alone on the road, purple is only "since you started"
 		var off := t - float(g._rec["best_lap"])
 		say("%s, %.3f off your best" % [s, off] if off > 0.0005 and off < 60.0 else s)
-	if kind == "trial" and Prefs.more_numbers and not g._lap_cost.is_empty():
-		news("corner %d: %.2f s off your quickest" % [g._lap_cost["k"] + 1, g._lap_cost["loss"]])
-		g._toast_t = 2.8
-
 
 func _teach(me: Dictionary) -> void:
 	if g._mode in [Game.MULTIPLAYER, Game.MULTIPLAYER_QUALI]:

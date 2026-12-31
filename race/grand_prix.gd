@@ -16,6 +16,7 @@ const PLAYER_SCENE := preload("res://player/player.tscn")
 const PILOT_SCENE := preload("res://ai/pilot.tscn")
 const GHOST := preload("res://race/ghost.gd")
 const SCREEN := preload("res://race/race_screen.gd")
+const GAPS := preload("res://race/gaps.gd")
 const P := preload("res://ui/pieces.gd")
 const TELEMETRY := preload("res://race/telemetry.gd")
 const CORNERS := preload("res://ui/corners.gd")
@@ -90,6 +91,8 @@ var sess_fast_id := -1                 # who holds the session fastest lap
 var p_splits: Array = [-1.0, -1.0, -1.0, -1.0]
 var p_zone_color: Array = [0, 0, 0, 0] # Game.TIER_* of your latest split
 var p_off: Array = [INF, INF, INF, INF] # and how far off your best in that part it was
+var p_how: Array = [0, 0, 0, 0]        # 2: the best of all here now, 1: your own best ever, 0: neither
+var gaps := GAPS.new()                 # race: who is how far from you
 var _lap_flash_tier := 0
 var _lap_flash := 0.0
 var _lap_cost := {}             # the corner that cost your last lap most: {k, loss}
@@ -635,6 +638,8 @@ func _update_progress(delta: float) -> void:
 		# nearest-point lookup can jump to a spatially close but much later piece
 		# of track; that was the source of sub-second AI zones.
 		var s: float = _advance_track_progress(r, r["node"].global_position)
+		if screen.kind == "race":
+			gaps.note(r, track.samples, race_time)
 
 		# A zone counts only when the car physically crosses the NEXT gate in the
 		# forward direction, inside the road, after making meaningful net progress
@@ -653,7 +658,9 @@ func _update_progress(delta: float) -> void:
 		while ph.size() > 6:
 			ph.pop_front()
 		r["pos_hist"] = ph
-		r["prog"] = float(r["lap"]) + s
+		# On the line the road and the lap count don't turn over in the same moment.
+		var turn := 1.0 if s < 0.25 and int(r["zone"]) == ZONES - 1 else (-1.0 if s > 0.75 and int(r["zone"]) == 0 else 0.0)
+		r["prog"] = float(r["lap"]) + s + turn
 		r["prev_pos"] = r["node"].global_position
 		r["prev_time"] = race_time
 		# Quali: a rival gives up a lap that cannot help it any more (ai/quali_judge.gd).
@@ -824,6 +831,7 @@ func _on_zone_done(r: Dictionary, z: int, t: float) -> void:
 			tier = Game.TIER_GREEN
 		p_zone_color[z] = tier
 		p_off[z] = t - float(_rec["zone_best"][z])       # −INF: the first time you drive it
+		p_how[z] = 2 if (_time_quali or not _solo) and t < float(sess_any_zone[z]) else (1 if is_finite(p_off[z]) and p_off[z] < 0.0 else 0)
 		p_splits[z] = t
 		p_session_zone[z] = minf(float(p_session_zone[z]), t)
 		if t < float(_rec["zone_best"][z]):
@@ -1252,6 +1260,7 @@ func _restart_time_trial_lap() -> void:
 	p_splits = [-1.0, -1.0, -1.0, -1.0]
 	p_zone_color = [0, 0, 0, 0]
 	p_off = [INF, INF, INF, INF]
+	p_how = [0, 0, 0, 0]
 	_reset_player_lap_capture()
 	for pair in _telems:
 		if pair[1] == player:
@@ -1517,14 +1526,11 @@ func _update_hud() -> void:
 	screen.draw_hud(order, i, me)
 
 
-## Gap between two adjacent runners at their latest shared checkpoint.
+## Seconds between two ships beside each other in the race, "" while not known.
 func _gap_between(a: Dictionary, b: Dictionary) -> String:
-	var g: int = mini(int(a["cp_g"]), int(b["cp_g"]))
-	var at: Dictionary = a["cp_times"]
-	var bt: Dictionary = b["cp_times"]
-	if at.has(g) and bt.has(g):
-		return "+%.2f" % absf(float(bt[g]) - float(at[g]))
-	return ""
+	var v := GAPS.apart(a, b, race_time)
+	return "+%.2f" % v if v < INF else ""
+
 
 ## Live gap of `r` to the leader: time difference at the last checkpoint `r`
 ## crossed. Falls back to laps-down when the leader is too far ahead.

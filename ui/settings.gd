@@ -58,7 +58,7 @@ static func open(host: Node, back := Callable()) -> void:
 	R.grow(R.label(r, "your name")).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	who["l"] = R.label(r, Prefs.player_name, R.T_BODY, R.SUN)
 	who["l"].size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	R.toggle(b, "more numbers", Prefs.more_numbers, func(on): Prefs.more_numbers = on, "speed and lap parts in the race")
+	R.toggle(b, "more numbers", Prefs.more_numbers, func(on): Prefs.more_numbers = on, "your lap in parts, and the gaps to everyone")
 	R.toggle(b, "power-up button on the left", Prefs.use_left, func(on): Prefs.use_left = on)
 	R.link(b, "show the driving tips again", func():
 		var D = load("res://arcade/arcade_data.gd")

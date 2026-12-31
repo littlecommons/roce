@@ -61,6 +61,7 @@ func _ready() -> void:
 	_map = MINIMAP.new()
 	add_child(_map)
 	_map.setup(race.track)
+	_map.boxes = race.waiting_boxes
 	_map.racers = race.ships.map(func(s): return {"node": s, "color": s.tint, "is_player": s == race.you})
 
 	_item = ItemButton.new()
@@ -121,7 +122,7 @@ func _layout() -> void:
 	_lap.position = Vector2(vs.x * 0.5 - 150, t)
 	_lap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pause_btn.position = Vector2(vs.x - r - R.TOUCH, t)
-	_map.seat(vs.x * 0.5 + 110.0, _pause_btn.position.x, t, vs.x - r)
+	_map.seat(vs.x * 0.5 + 130.0, _pause_btn.position.x, t)
 	_say.size = Vector2(vs.x, 60)
 	_say.position = Vector2(0, vs.y * 0.2)
 	_count.size = vs
@@ -450,10 +451,15 @@ class ItemButton extends Control:
 			draw_arc(c, 58.0, 0, TAU, 48, Color(RR.CREAM, 0.28), 3.0, true)
 			return
 		var g: float = 1.0 + (0.22 * _s if not RR.calm() else 0.0)
-		var idle: bool = k in [DD.BOLT, DD.INSIDE, DD.BORROW, DD.PASS] and hud.race._target(you, k) == null
+		var to = hud.race.aim()
+		var idle: bool = k in hud.race.AIMED and to == null
 		draw_circle(c, 62.0 * g, Color(DD.ITEM_COL[k], 0.35 if idle else 1.0), true, -1.0, true)      # pale: nobody in reach
 		DD.draw_item(self, k, c, 34.0 * g, RR.CREAM if k == DD.BOLT else RR.NIGHT)
 		var f: Font = RR.serif()
 		var nm: String = DD.ITEM_NAME[k]
 		draw_string_outline(f, c + Vector2(-75, 94), nm, HORIZONTAL_ALIGNMENT_CENTER, 150, 24, 10, RR.NIGHT)
 		draw_string(f, c + Vector2(-75, 94), nm, HORIZONTAL_ALIGNMENT_CENTER, 150, 24, RR.CREAM)
+		if to != null:                       # and on whom: the ship with the corners around it
+			nm = "%s %s" % [{DD.INSIDE: "flips", DD.BORROW: "from", DD.PASS: "to"}.get(k, "hits"), to.label]
+			draw_string_outline(f, c + Vector2(-85, 121), nm, HORIZONTAL_ALIGNMENT_CENTER, 170, 24, 10, RR.NIGHT)
+			draw_string(f, c + Vector2(-85, 121), nm, HORIZONTAL_ALIGNMENT_CENTER, 170, 24, DD.ITEM_COL[k].lerp(RR.CREAM, 0.45))
