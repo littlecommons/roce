@@ -85,8 +85,8 @@ static func open(host: Node, back := Callable()) -> void:
 
 	var more := R.row(all, 14)
 	for w in [["help", "/roce/support.html"], ["privacy", "/roce/privacy.html"]]:
-		R.grow(R.button(more, w[0], func(): OS.shell_open(SITE + w[1]), R.NIGHT_UP, Vector2(150, R.TOUCH)))
-	R.grow(R.button(more, "write to us", func(): OS.shell_open("mailto:%s?subject=roce" % MAIL), R.NIGHT_UP, Vector2(150, R.TOUCH)))
+		R.grow(R.button(more, w[0], func(): Links.open(SITE + w[1]), R.NIGHT_UP, Vector2(150, R.TOUCH)))
+	R.grow(R.button(more, "write to us", func(): Links.open("mailto:%s?subject=roce" % MAIL), R.NIGHT_UP, Vector2(150, R.TOUCH)))
 
 	_family(all)
 
@@ -101,13 +101,13 @@ static func _family(v: Node) -> void:
 	bird.custom_minimum_size = Vector2(58, 46)
 	head.add_child(bird)
 	R.grow(R.label(head, "also by little commons", R.T_BIG, R.NIGHT)).size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	R.button(head, "littlecommons.org", func(): OS.shell_open("https://littlecommons.org"), R.NIGHT, Vector2(260, R.TOUCH))
+	R.button(head, "littlecommons.org", func(): Links.open("https://littlecommons.org"), R.NIGHT, Vector2(260, R.TOUCH))
 	var apps := HFlowContainer.new()
 	apps.add_theme_constant_override("h_separation", 14)
 	apps.add_theme_constant_override("v_separation", 14)
 	f.add_child(apps)
 	for a in FAMILY:
-		var b := R.button(apps, "", func(): OS.shell_open("https://littlecommons.org/%s/" % a[1]), R.CREAM, Vector2(128, 168))   # all seven in one row
+		var b := R.button(apps, "", func(): Links.open("https://littlecommons.org/%s/" % a[1]), R.CREAM, Vector2(128, 168))   # all seven in one row
 		b.tooltip_text = a[0]
 		R.grow(b)
 		var c := R.col(b, 6)

@@ -83,7 +83,7 @@ static func _report(host: Node, d: Dictionary, circuit: String, today: bool, shu
 	var r := R.row(pg["body"], 18)
 	var text := letter(d, circuit, today)
 	R.button(r, "write the email", func():
-		OS.shell_open("mailto:%s?subject=%s&body=%s" % [MAIL, SUBJECT.uri_encode(), text.uri_encode()])
+		Links.open("mailto:%s?subject=%s&body=%s" % [MAIL, SUBJECT.uri_encode(), text.uri_encode()])
 		say["l"].text = "no mail app? copy it and send it to %s your own way." % MAIL, R.SUN, Vector2(260, 88))
 	R.button(r, "copy", func():
 		DisplayServer.clipboard_set("to: %s\nsubject: %s\n\n%s" % [MAIL, SUBJECT, text])

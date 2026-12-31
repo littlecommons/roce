@@ -298,7 +298,7 @@ func get_auth_with_redirect(provider: AuthProvider) -> void:
 		Engine.get_singleton(_INAPP_PLUGIN).popup(url_endpoint)
 	else:
 		set_local_provider(provider)
-		OS.shell_open(url_endpoint)
+		Links.open(url_endpoint)
 
 
 # Login with Google oAuth2.
