@@ -169,6 +169,7 @@ func _make_grid(map: String) -> void:
 			s.trail.setup([Color(s.tint, 0.6)], 10.0, false, 16)
 			var lvl: Dictionary = D.LEVELS[level].duplicate()
 			lvl["pace"] -= float(lvl["tail"]) * today.find(id) / 6.0
+			lvl["skill"] = form[id]
 			_drive(s, D.CAST[id - 1], lvl, float(Game.DRIVERS[id - 1]["cons"]), map)
 		s.hurt.connect(_on_hurt)
 		s.crashed_wall.connect(_on_wall)

@@ -85,14 +85,17 @@ const BOXES_WHAT := [
 
 ## pace: how fast the best rival cruises (share of their ship's own speed, never
 ## above 1); the others trail down to `tail` below that, so there is always
-## somebody to race.
+## somebody to race. These five are the owner's numbers. At 1 nothing holds a rival
+## back. They steer with thumbs like yours, as on race levels 11-15 (ai/hands.gd), and
+## `hands` is how many seconds the best driver's need. Dodging takes quicker ones than
+## a race does: with slower thumbs they meet the walls too often.
 ## slip: mistakes per second for an average driver. wits: how well they use power-ups.
 const LEVELS := [
-	{"name": "gentle", "pace": 0.71, "tail": 0.07, "slip": 0.10, "wits": 0.35, "room": 26.0},
-	{"name": "steady", "pace": 0.755, "tail": 0.04, "slip": 0.075, "wits": 0.50, "room": 21.0},
-	{"name": "quick", "pace": 0.80, "tail": 0.035, "slip": 0.055, "wits": 0.65, "room": 17.0},
-	{"name": "fast", "pace": 0.85, "tail": 0.035, "slip": 0.036, "wits": 0.80, "room": 13.0},
-	{"name": "wild", "pace": 0.90, "tail": 0.035, "slip": 0.024, "wits": 0.95, "room": 9.0},
+	{"name": "gentle", "pace": 0.75, "tail": 0.07, "slip": 0.10, "wits": 0.35, "room": 26.0},
+	{"name": "steady", "pace": 0.80, "tail": 0.04, "slip": 0.075, "wits": 0.50, "room": 21.0},
+	{"name": "quick", "pace": 0.85, "tail": 0.035, "slip": 0.055, "wits": 0.65, "room": 17.0},
+	{"name": "fast", "pace": 0.90, "tail": 0.035, "slip": 0.036, "wits": 0.80, "room": 13.0},
+	{"name": "wild", "pace": 1.0, "tail": 0.0, "slip": 0.024, "wits": 0.95, "room": 9.0, "hands": 0.025},
 ]
 
 ## Who the rivals are, by driver id 1..7. bump: how much they lean on others.

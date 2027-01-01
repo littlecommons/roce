@@ -5,7 +5,8 @@ extends RefCounted
 ## before it can change its mind again, and it is all that separates those levels and
 ## the drivers. Slow hands turn in late, run wide and meet the wall with the wrong
 ## side, and that costs a rival exactly what it costs you. Nothing slows a rival down
-## and nothing speeds it up. Shared by ai/pilot.gd and ai/quali_sim.gd.
+## and nothing speeds it up. Shared by ai/pilot.gd, ai/quali_sim.gd and, for arcade's
+## fastest level, arcade/brain.gd.
 
 const TURN := 3.8           # as the player's turn_speed
 const CARE := 0.8           # a driver knows their own hands and leaves some green free for them

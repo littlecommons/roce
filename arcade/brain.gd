@@ -13,6 +13,7 @@ var who: Dictionary = {}
 var lvl: Dictionary = {}
 var cons := 0.8
 var rng := RandomNumberGenerator.new()
+var hands: Hands              # at full speed only
 
 var _lat := PackedFloat32Array()
 var _nose := PackedFloat32Array()
@@ -56,7 +57,11 @@ func setup(s, r, cast: Dictionary, level: Dictionary, steady: float, map: String
 			var way: Vector2 = pts[j] + nr[j] * _lat[j] - pts[i] - nr[i] * _lat[i]
 			_nose[i] = wrapf(way.angle() - Vector2(-nr[i].y, nr[i].x).angle(), -PI, PI)
 	_flat.resize(n)
-	s.pace = float(level["pace"]) * rng.randf_range(0.985, 1.0)
+	s.pace = float(level["pace"])
+	if s.pace < 1.0:
+		s.pace *= rng.randf_range(0.985, 1.0)
+	elif level.has("hands"):                # never held back: a good day is in the hands
+		hands = Hands.new(clampf(float(level["hands"]) + 0.3 * (1.0 - float(level["skill"])), 0.017, 0.07), rng)
 	_taste = rng.randf_range(-14.0, 14.0)
 
 
@@ -88,7 +93,7 @@ func think(dt: float) -> void:
 	_holding = hold
 	_shift = lerpf(_shift, want, clampf((9.0 if race._bird_t[i] > 0.0 else 6.0) * dt, 0.0, 1.0))
 	_slips(dt)
-	if _ease:
+	if _ease and hands == null:
 		ship.lazy = minf(ship.lazy, 0.75)
 	var g: float = 1.0 if ship.green > 0.0 else ship.grip
 	var shut: float = ship.lock
@@ -96,11 +101,17 @@ func think(dt: float) -> void:
 		shut = 1.0                          # keep off the walls, as with an empty ring
 	var to := LineSteer.aim(ship.global_position, i, ship.track.get_centerline(),
 		ship.track.get_normals(), lim, _flat if hold else _lat, _flat if hold else _nose,
-		g, shut, _at if hold else _shift)
+		g, shut, _at if hold else _shift, 0.0 if hands == null else hands.care())
 	to = _kerb_sense(to, g, shut)
+	if hands != null:
+		to = _wall_ahead(to, i, lim, g, shut)
 	if _slip > 0.0 and _slip_kind == 0:
 		to += _slip_turn
-	ship.steer = clampf(wrapf(to - ship.heading, -PI, PI) / (ship.TURN * dt), -1.0, 1.0)
+	var off := wrapf(to - ship.heading, -PI, PI)
+	ship.steer = clampf(off / (ship.TURN * dt), -1.0, 1.0)
+	if hands != null:
+		hands.steer(off, dt)
+		ship.steer = hands.turn
 	_use(dt)
 
 
@@ -115,7 +126,7 @@ func _road_sense(i: int, shift: float, lim: float) -> float:
 		var o = race.ahead(ship)
 		if o != null and race.gap(ship, o) < 600.0:
 			shift = race._lat_of(o) - _lat[i]
-		elif race.behind(ship) < 260.0 and ship.lazy >= 1.0:
+		elif race.behind(ship) < 260.0 and ship.lazy >= 1.0 and hands == null:
 			ship.lazy = 0.8
 	else:
 		for t in race.tags:                 # or stay away from whoever has it
@@ -172,7 +183,41 @@ func _kerb_sense(to: float, g: float, shut: float) -> float:
 	var into := -1.0 if along.rotated(0.1).dot(k[0]) > 0.0 else 1.0     # which way turns into it
 	if turn * into > most:
 		turn = most * into
+	elif hands != null and most > 0.0 and -turn * into > most:
+		turn = -most * into                 # nor leave it so sharply that the tail is red
 	return along.angle() + turn
+
+
+## At full speed the wall comes too quickly to look only when it is there: see where
+## this way of pointing meets it, and start turning while there is still time. And a
+## ship slides on along a wall while its nose already points away: no sharper than
+## the green reaches, or the red behind it touches.
+func _wall_ahead(to: float, i: int, lim: float, g: float, shut: float) -> float:
+	var pts: PackedVector2Array = ship.track.get_centerline()
+	var nr: PackedVector2Array = ship.track.get_normals()
+	var n := pts.size()
+	var fast: float = ship.velocity.length()
+	var way := Vector2.from_angle(ship.heading) * fast
+	var most := maxf(g * PI * 0.5 - 0.12 - hands.care(), 0.0) if shut <= 0.0 and g > 0.08 else -0.10
+	var here: float = (ship.global_position - pts[i]).dot(nr[i])
+	if most > 0.0 and absf(here) + maxf(0.0, _drift(ship) * signf(here)) * 0.05 > lim - 4.0:
+		var along := Vector2(-nr[i].y, nr[i].x).angle()
+		if wrapf(to - along, -PI, PI) * signf(here) > most:
+			return along + most * signf(here)
+	for q in range(1, 9):
+		var t := 0.035 * q
+		var k := (i + int(round(fast * t / race.px))) % n
+		var dev: float = (ship.global_position + way * t - pts[k]).dot(nr[k])
+		if absf(dev) < lim:
+			continue
+		var side := signf(dev)
+		var road := Vector2(-nr[k].y, nr[k].x).angle()
+		var out := -wrapf(ship.heading - road, -PI, PI) * side      # how steeply it would meet it
+		if out > most and t < (out - most) / ship.TURN + hands.now() + 0.05:
+			if -wrapf(to - road, -PI, PI) * side > most:
+				return road - most * side
+		break
+	return to
 
 
 func _slips(dt: float) -> void:
@@ -187,7 +232,7 @@ func _slips(dt: float) -> void:
 	if chased:
 		rate *= 1.0 + 2.2 * (1.0 - float(who["nerve"]))
 	if ship.spin <= 0.0 and ship.safe <= 0.0 and rng.randf() < rate * dt:
-		_slip_kind = 0 if rng.randf() < 0.62 else 1
+		_slip_kind = 0 if rng.randf() < 0.62 or lvl["pace"] >= 1.0 else 1        # at full speed nobody lifts by mistake
 		_slip = rng.randf_range(0.35, 0.7) if _slip_kind == 0 else rng.randf_range(0.5, 0.9)
 		_slip_turn = rng.randf_range(0.28, 0.5) * (1.0 if rng.randf() < 0.5 else -1.0)
 		ship.oops = _slip + 0.7
