@@ -85,18 +85,25 @@ const BOXES_WHAT := [
 
 ## pace: how fast the best rival cruises (share of their ship's own speed, never
 ## above 1); the others trail down to `tail` below that, so there is always
-## somebody to race. These five are the owner's numbers. At 1 nothing holds a rival
+## somebody to race. These six are the owner's numbers. At 1 nothing holds a rival
 ## back. They steer with thumbs like yours, as on race levels 11-15 (ai/hands.gd), and
 ## `hands` is how many seconds the best driver's need. Dodging takes quicker ones than
 ## a race does: with slower thumbs they meet the walls too often.
 ## slip: mistakes per second for an average driver. wits: how well they use power-ups.
+## Saves and seasons remember a level by its place in this list, so never move one:
+## add new ones at the end, and say in ORDER where they belong.
 const LEVELS := [
 	{"name": "gentle", "pace": 0.75, "tail": 0.07, "slip": 0.10, "wits": 0.35, "room": 26.0},
 	{"name": "steady", "pace": 0.80, "tail": 0.04, "slip": 0.075, "wits": 0.50, "room": 21.0},
 	{"name": "quick", "pace": 0.85, "tail": 0.035, "slip": 0.055, "wits": 0.65, "room": 17.0},
 	{"name": "fast", "pace": 0.90, "tail": 0.035, "slip": 0.036, "wits": 0.80, "room": 13.0},
 	{"name": "wild", "pace": 1.0, "tail": 0.0, "slip": 0.024, "wits": 0.95, "room": 9.0, "hands": 0.025},
+	{"name": "beginner", "pace": 0.70, "tail": 0.08, "slip": 0.13, "wits": 0.25, "room": 30.0},
 ]
+const GENTLE := 0
+const FAST := 3
+const BEGINNER := 5
+const ORDER := [BEGINNER, GENTLE, 1, 2, FAST, 4]       # easiest to hardest, as the screens show them
 
 ## Who the rivals are, by driver id 1..7. bump: how much they lean on others.
 ## nerve: how little they slip when chased. use: what they do with a power-up.
@@ -123,25 +130,51 @@ const TRAILS := [
 	{"name": "everything", "stars": 50, "cols": ["ef2f6b", "ffb81c", "f7ead2", "0fa697", "8fb4ff"]},
 ]
 
-static var level := 0
+static var level := BEGINNER
+static var fresh := true      # never touched arcade before today
 static var _d: Dictionary = {}
+
+
+## How hard a level is, from 0.
+static func rank(lvl: int) -> int:
+	return maxi(0, ORDER.find(lvl))
+
+
+## All level names, easiest first.
+static func level_names() -> Array:
+	return ORDER.map(func(l): return LEVELS[l]["name"])
 
 
 static func data() -> Dictionary:
 	if _d.is_empty():
 		_d = {"stars": {}, "places": {}, "races": 0, "wins": 0, "streak": 0,
-			"best_streak": 0, "trail": 0, "hints": {}, "level": 0, "boxes": 0, "one": BOLT}
+			"best_streak": 0, "trail": 0, "hints": {}, "level": BEGINNER, "boxes": 0, "one": BOLT, "levels": LEVELS.size()}
 		if FileAccess.file_exists(PATH):
 			var f := FileAccess.open(PATH, FileAccess.READ)
 			var v = f.get_var() if f else null
 			if v is Dictionary:
+				var old: bool = not v.has("levels")     # before there was a beginner level
+				if old:
+					_d["level"] = GENTLE
 				for k in _d:
 					if v.has(k) and typeof(v[k]) == typeof(_d[k]):
 						_d[k] = v[k]
+				fresh = not _touched(GENTLE if old else BEGINNER)
+				if old and fresh:
+					_d["level"] = BEGINNER
+				_d["levels"] = LEVELS.size()
 		level = clampi(int(_d["level"]), 0, LEVELS.size() - 1)
 		_d["boxes"] = clampi(int(_d["boxes"]), 0, BOXES.size() - 1)
 		_d["one"] = clampi(int(_d["one"]), 1, ITEMS.size())
 	return _d
+
+
+## The file is there for everyone, because all modes keep their hints in it. So look
+## for a race, a power-up, or a choice that is not the one you start with.
+static func _touched(start: int) -> bool:
+	return int(_d["races"]) > 0 or int(_d["level"]) != start or int(_d["boxes"]) != 0 \
+		or int(_d["one"]) != BOLT \
+		or _d["hints"].keys().any(func(k): return k in ["pick", "use"] or String(k).begins_with("item"))
 
 
 static func save() -> void:
@@ -154,6 +187,7 @@ static func save() -> void:
 ## Settings, erase everything.
 static func erase() -> void:
 	_d = {}
+	fresh = true
 	if FileAccess.file_exists(PATH):
 		DirAccess.remove_absolute(PATH)
 
@@ -175,7 +209,7 @@ static func trail() -> Dictionary:
 ## One star for a top-three finish, two for a win, three for a win on fast or wild.
 static func stars_for(place: int, lvl: int) -> int:
 	if place == 1:
-		return 3 if lvl >= 3 else 2
+		return 3 if rank(lvl) >= rank(FAST) else 2
 	return 1 if place <= 3 else 0
 
 

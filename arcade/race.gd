@@ -821,7 +821,7 @@ func _finish() -> void:
 	Sfx.play("finish" if p == 1 else "lap", -4.0)
 	Prefs.haptic(40)
 	if you.driver == null:                        # let your ship roll on by itself
-		_drive(you, D.CAST[2], D.LEVELS[0], 1.0, String(Game.current_map()["name"]))
+		_drive(you, D.CAST[2], D.LEVELS[D.GENTLE], 1.0, String(Game.current_map()["name"]))
 	over.emit({"place": p, "time": clock})
 
 

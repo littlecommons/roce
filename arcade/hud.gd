@@ -348,7 +348,7 @@ func _reason(got: Dictionary) -> String:
 		return "you opened the %s trail" % D.TRAILS[got["opened"]]["name"]
 	var nx: Dictionary = D.next_trail()
 	if got["won"] == 0:
-		return "the first three win stars." + (" a slower level is fine too." if race.level > 0 else "")
+		return "the first three win stars." + (" a slower level is fine too." if D.rank(race.level) > 0 else "")
 	if got["new"] == 0:
 		return "you already had these stars. try a faster level"
 	if nx.is_empty():

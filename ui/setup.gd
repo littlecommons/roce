@@ -188,9 +188,9 @@ func _ship_card(parent: Node) -> void:
 func _level_row(parent: Node) -> void:
 	if kind == "arcade":
 		R.label(parent, "how fast should they be?", R.T_SMALL, R.SOFT)
-		R.choice(parent, D.LEVELS.map(func(l): return l["name"]), D.level, func(i):
-			D.level = i
-			D.save(), 118.0)
+		R.choice(parent, D.level_names(), D.rank(D.level), func(i):
+			D.level = D.ORDER[i]
+			D.save(), 92.0)
 		return
 	var r := R.row(parent, 14)
 	var minus := R.button(r, "–", func(): _step_level(-1), R.NIGHT_UP, Vector2(R.TOUCH, R.TOUCH), R.T_BIG)

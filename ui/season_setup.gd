@@ -46,7 +46,8 @@ func _ready() -> void:
 		_kind = "race"
 	D.data()
 	_lvl = clampi(int(p.get("diff", Game.difficulty)), 0, Game.DIFF_NAMES.size() - 1)
-	_arc = clampi(int(p.get("arcade", D.level)), 0, D.LEVELS.size() - 1)
+	# A season of another kind saves this one too, so for a newcomer it means nothing yet.
+	_arc = D.level if D.fresh and _kind != "arcade" else clampi(int(p.get("arcade", D.level)), 0, D.LEVELS.size() - 1)
 	_char = Game.character
 	_pg = R.page(self, "new season", _back)
 	if Game.season_exists():               # never on top of a season that is there
@@ -106,7 +107,7 @@ func _build() -> void:
 				_session = SESSION[i]
 				_say())
 	if _kind == "arcade":
-		_ask("how fast should they be?", D.LEVELS.map(func(l): return l["name"]), _arc, func(i): _arc = i, 118.0)
+		_ask("how fast should they be?", D.level_names(), D.rank(_arc), func(i): _arc = D.ORDER[i], 80.0)
 	else:
 		_level()
 	_ship()
