@@ -906,7 +906,9 @@ func _on_lap_done(r: Dictionary, t: float) -> void:
 		# Daily board: laps count from EVERY mode — quick, quali, season,
 		# cups, TT, even LAN — same legality rule as everything else.
 		if legal:
-			Game.maybe_submit_daily(map_name, t, ci)
+			var whole := absf(_rec_pos.size() / 60.0 - t) < 0.2
+			Game.maybe_submit_daily(map_name, t, ci,
+				Game.pack_lap(t, ci, _rec_pos, _rec_rot) if whole and _is_daily() else PackedByteArray())
 			_today_mine = minf(_today_mine, t)
 			_lap_is_today = _daily_known and _is_daily() and t < _daily_best
 			# Live line update, same as the WR label — no need to leave the

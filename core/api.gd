@@ -23,6 +23,9 @@ var _storage: FirebaseStorage
 var _global_uploads: Dictionary = {}  # map -> fastest request currently running
 var _global_confirmed: Dictionary = {} # map -> fastest accepted this session
 var _daily_candidates: Dictionary = {} # day|map -> fastest local lap this session
+var _best_rows: Dictionary = {} # map -> {uid: their row in the all-time list}, as last seen
+const DAY_LAPS := "daily_laps/"  # where a lap of today lives, not among the replay files
+const LONGEST_LAP := 150000      # packed; a lap of about two minutes
 
 func _ready() -> void:
 	# Times keep coming and going while a race is paused.
@@ -241,7 +244,8 @@ func _clear_global_upload(map_name: String, time_seconds: float) -> void:
 		_global_uploads.erase(map_name)
 
 ## Push a lap to TODAY's board (server re-checks the day + only-if-faster).
-func upload_daily(map_name: String, time_seconds: float, day: int, ship_idx: int = 0) -> bool:
+## `lap` goes with it, so the two can't be of different drives.
+func upload_daily(map_name: String, time_seconds: float, day: int, ship_idx: int = 0, lap := PackedByteArray()) -> bool:
 	note_daily_lap(map_name, time_seconds, day, ship_idx)
 	if not await _await_login():
 		return false
@@ -251,9 +255,14 @@ func upload_daily(map_name: String, time_seconds: float, day: int, ship_idx: int
 	note_daily_lap(map_name, time_seconds, day, ship_idx)
 	var uid = _auth.auth.localid
 	var player_name = (Prefs.player_name if Prefs.player_name != "" else "Racer") + "#" + str(uid).substr(0, 4)
-	var task = Firebase.Functions.execute("submitDaily", HTTPClient.METHOD_POST, {}, {"data": {
+	var body := {
 		"uid": uid, "map_name": map_name, "player_name": player_name,
-		"time_seconds": time_seconds, "day": day, "ship_idx": ship_idx}})
+		"time_seconds": time_seconds, "day": day, "ship_idx": ship_idx}
+	if not lap.is_empty():
+		var packed := lap.compress(FileAccess.COMPRESSION_GZIP)
+		if packed.size() < LONGEST_LAP:
+			body["lap"] = Marshalls.raw_to_base64(packed)
+	var task = Firebase.Functions.execute("submitDaily", HTTPClient.METHOD_POST, {}, {"data": body})
 	var result = await task.task_finished
 	if typeof(result) == TYPE_DICTIONARY and result.get("error") != null:
 		push_warning("submitDaily failed: %s" % str(result))
@@ -287,8 +296,9 @@ func note_daily_lap(map_name: String, time_seconds: float, day: int, ship_idx: i
 	}
 
 ## Today's board for a map. Single-field equality query (no composite index
-## needed); sorted client-side.
-func fetch_daily_leaderboard(map_name: String, day: int) -> void:
+## needed); sorted client-side. `laps`: also look which of them can be raced, for
+## whoever shows the list. Those rows get a "ghost_file", as in the all-time list.
+func fetch_daily_leaderboard(map_name: String, day: int, laps := false) -> void:
 	if not await _await_login():
 		reached = false
 		daily_loaded.emit(map_name, day, _merge_daily_candidate(map_name, day, []))
@@ -304,10 +314,49 @@ func fetch_daily_leaderboard(map_name: String, day: int) -> void:
 		for doc in result:
 			if doc != null:
 				records.append(doc.get_unsafe_document())
+	if laps and records.any(func(d): return not d.get("lap", false)):
+		await _all_time(map_name)
+	for d in records:
+		d["ghost_file"] = _lap_file(d, map_name, day)
 	records = _merge_daily_candidate(map_name, day, OTHERS.visible(records))
 	records.sort_custom(func(a, b):
 		return float(a.get("time_seconds", 1e12)) < float(b.get("time_seconds", 1e12)))
 	daily_loaded.emit(map_name, day, records)
+
+## Where the lap behind a time of today is, or "". It was sent along with that
+## time, or it is also their best ever: the replay of that one is the same lap.
+## The name holds the day and the time, so a kept lap is never taken for another.
+func _lap_file(d: Dictionary, map_name: String, day: int) -> String:
+	var uid := str(d.get("uid", ""))
+	var t := float(d.get("time_seconds", INF))
+	if uid == "" or t == INF:
+		return ""
+	if d.get("lap", false):
+		return "%s%s_%d-%d_%s.dat" % [DAY_LAPS, uid, day, roundi(t * 1000.0), map_name.to_lower().replace(" ", "_")]
+	var best: Dictionary = (_best_rows.get(map_name, {}) as Dictionary).get(uid, {})
+	var file := str(best.get("ghost_file", ""))
+	return file if file.ends_with(".dat") and absf(float(best.get("time_seconds", INF)) - t) < 0.0005 else ""
+
+## The all-time list as the server has it, for _lap_file().
+func _all_time(map_name: String) -> Array:
+	var query = FirestoreQuery.new()
+	query.from("leaderboards")
+	query.where("map_name", FirestoreQuery.OPERATOR.EQUAL, map_name)
+	query.order_by("time_seconds", FirestoreQuery.DIRECTION.ASCENDING)
+	query.limit(100 + Prefs.hidden.size())
+	var result = await _firestore.query(query)
+	var rows: Array = []
+	if result is Array:
+		for doc in result:
+			if doc != null:
+				# doc_fields is Firestore's TYPED format ({"stringValue": ...});
+				# get_unsafe_document() decodes it to a plain {field: value} dict.
+				rows.append(doc.get_unsafe_document())
+		var by := {}
+		for d in rows:
+			by[str(d.get("uid", ""))] = d
+		_best_rows[map_name] = by
+	return [result is Array, rows]
 
 func fetch_world_record(map_name: String) -> Dictionary:
 	if not await _await_login():
@@ -341,25 +390,9 @@ func fetch_leaderboard(map_name: String) -> void:
 		leaderboard_loaded.emit(map_name, _merge_local_global(map_name, []))
 		return
 	
-	# Query for this map, order by time_seconds, limit to 100
-	var query = FirestoreQuery.new()
-	query.from("leaderboards")
-	query.where("map_name", FirestoreQuery.OPERATOR.EQUAL, map_name)
-	query.order_by("time_seconds", FirestoreQuery.DIRECTION.ASCENDING)
-	query.limit(100 + Prefs.hidden.size())
-	
-	print("Sending query...")
-	var result = await _firestore.query(query)
-	print("Query returned: ", result)
-	reached = result is Array
-	
-	var records = []
-	if result != null and result is Array:
-		for doc in result:
-			if doc != null:
-				# doc_fields is Firestore's TYPED format ({"stringValue": ...});
-				# get_unsafe_document() decodes it to a plain {field: value} dict.
-				records.append(doc.get_unsafe_document())
+	var answer := await _all_time(map_name)
+	reached = answer[0]
+	var records: Array = answer[1]
 	records = _merge_local_global(map_name, OTHERS.visible(records))
 	records.sort_custom(func(a, b):
 		return float(a.get("time_seconds", INF)) < float(b.get("time_seconds", INF)))
@@ -427,9 +460,20 @@ func download_ghost(filename: String, for_offline: bool = false) -> void:
 	# filename is like "ghosts/12345.dat"
 	if not await _await_login():
 		return
-	var result = await _storage.ref(filename).get_data()
+	var result
+	if filename.begins_with(DAY_LAPS):
+		result = await _day_lap(filename)
+	else:
+		result = await _storage.ref(filename).get_data()
 	if result != null and result is PackedByteArray:
 		# Check if it's GZIP compressed (Magic bytes: 0x1F, 0x8B)
 		if result.size() > 2 and result[0] == 0x1F and result[1] == 0x8B:
 			result = result.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
 		ghost_downloaded.emit(filename, result, for_offline)
+
+## The lap behind a time of today, or nothing if it is gone.
+func _day_lap(filename: String) -> PackedByteArray:
+	var part := filename.trim_prefix(DAY_LAPS).split("_", true, 2)      # id, day-time, circuit
+	var doc = await _firestore.collection(DAY_LAPS.trim_suffix("/")).get_doc("%s_%s_%s" % [
+		part[1].get_slice("-", 0), part[0], part[2].trim_suffix(".dat")])
+	return Marshalls.base64_to_raw(str(doc.get_unsafe_document().get("lap", ""))) if doc != null else PackedByteArray()

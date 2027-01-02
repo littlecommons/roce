@@ -21,6 +21,9 @@ var _tabs: Array
 var _say: Label
 var _pick_for := Callable()    # a race on hold that wants another lap to race
 var _who := ""                 # whose lap you asked for
+var _want := INF               # and its time
+var _gone := {}                # laps that turned out not to be there
+var _day := 0                  # today, unless it was yesterday when this opened
 var _look := false
 var _go: Button
 
@@ -34,6 +37,7 @@ static func open(on: Node, at: int, pick := Callable(), today := false, look := 
 	b._pick_for = pick
 	b.tab = int(today)
 	b._look = look
+	b._day = Game.daily_day()
 	b._build()
 
 
@@ -68,12 +72,13 @@ func _build() -> void:
 	var tabs := [0, 1, 2]
 	if _pick_for.is_valid() or _look:       # only laps of the circuit you are on
 		_where.visible = false
-		if map != Game.daily_map() or _pick_for.is_valid():     # today's times come without a lap to race
+		if map != Game.daily_map():
 			tabs = [0, 2]
 	_tabs = R.choice(hold, tabs.map(func(k): return ["everyone", "today", "kept"][k]), tabs.find(tab), func(k):
 		var i: int = tabs[k]
 		tab = i
-		if i == 1:
+		if i == 1 and not _pick_for.is_valid() and not _look:
+			_day = Game.daily_day()
 			map = Game.daily_map()
 		_show(), 150.0)
 	_say = R.words(pg["body"], "", R.T_SMALL)
@@ -131,7 +136,7 @@ func _show() -> void:
 	if api == null:
 		return
 	if tab == 1:
-		api.fetch_daily_leaderboard(_name(), Game.daily_day())
+		api.fetch_daily_leaderboard(_name(), _day, true)
 	else:
 		api.fetch_leaderboard(_name())
 
@@ -165,19 +170,26 @@ func _got(nm: String, data: Array, today := false) -> void:
 		_next(data[at - 1], float(data[at]["time_seconds"]), at)
 		if at > (10 if R.tall(_list) else 1):      # further down it would be out of sight
 			_row("%d" % (at + 1), OTHERS.shown(data[at].get("player_name", "")), int(data[at].get("ship_idx", 0)), float(data[at]["time_seconds"]), true)
+	var any := data.any(func(d): return _lap_of(d) != "" and not is_mine(d, me))
+	if today and _pick_for.is_valid() and not any and not data.any(func(d): return _lap_of(d) != ""):
+		R.words(_list, "none of these laps can be raced yet. look under everyone.", R.T_BODY, R.CREAM)
 	for i in data.size():
 		var d: Dictionary = data[i]
 		var mine := is_mine(d, me)
 		var r := _row("%d" % (i + 1), OTHERS.shown(d.get("player_name", "")), int(d.get("ship_idx", 0)),
 			float(d.get("time_seconds", INF)), mine)
-		var file := str(d.get("ghost_file", ""))
+		var file := _lap_of(d)
+		var t := float(d.get("time_seconds", INF))
 		var more := func():
 			if not mine and str(d.get("uid", "")) != "":
 				R.button(r, "more", func(): OTHERS.open(host, d, nm, today, func():
 					_show()
 					_say.text = "hidden. to undo it, open settings and choose hidden players."), R.NIGHT_LINE, Vector2(100, 64), R.T_SMALL).tooltip_text = "hide or report"
-		if file == "" or file == "<null>":
-			R.gap(r, 0)
+		if file == "":
+			if any and not mine:            # no lap to race: the times stay in line
+				var room := Control.new()
+				room.custom_minimum_size.x = 110 if _look else 254
+				r.add_child(room)
 			more.call()
 			continue
 		var have := FileAccess.file_exists(KEEP + file.get_file())
@@ -186,19 +198,25 @@ func _got(nm: String, data: Array, today := false) -> void:
 			if FileAccess.file_exists(KEEP + file.get_file()):
 				return
 			Game.set_ghost_label(file.get_file(), OTHERS.shown(d["player_name"]))
-			_ask(file, true), R.NIGHT_LINE, Vector2(110, 64), R.T_SMALL)
+			_ask(file, true, t), R.NIGHT_LINE, Vector2(110, 64), R.T_SMALL)
 		if not _look:
 			R.button(r, "take it" if _pick_for.is_valid() else "race it", func():
 				_who = OTHERS.shown(d["player_name"])
-				_ask(file, false), R.TEAL, Vector2(130, 64), R.T_SMALL)
+				_ask(file, false, t), R.TEAL, Vector2(130, 64), R.T_SMALL)
 		more.call()
+
+
+## The file with the lap behind this time, or "".
+func _lap_of(d: Dictionary) -> String:
+	var file := str(d.get("ghost_file", ""))
+	return "" if file == "<null>" or _gone.has("%s %.3f" % [file, float(d.get("time_seconds", INF))]) else file
 
 
 ## The one just ahead of you: near enough to catch, and with a lap to chase
 ## where the list has one.
 func _next(d: Dictionary, yours: float, place_: int) -> void:
 	var who := OTHERS.short(d.get("player_name", ""))
-	var file := str(d.get("ghost_file", ""))
+	var file := _lap_of(d)
 	var p := PanelContainer.new()
 	var sb := R.flat(R.NIGHT, 18, 0)
 	sb.set_border_width_all(3)
@@ -218,10 +236,10 @@ func _next(d: Dictionary, yours: float, place_: int) -> void:
 	if near != "":
 		say = "%s then %s, %.3f ahead of you." % [near, who, gap]
 	R.words(r, say, R.T_BODY, R.CREAM).size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	if file != "" and file != "<null>" and not _look:
+	if file != "" and not _look:
 		R.button(r, "race that lap", func():
 			_who = who
-			_ask(file, false), R.TEAL, Vector2(200, 64), R.T_BODY)
+			_ask(file, false, float(d["time_seconds"])), R.TEAL, Vector2(200, 64), R.T_BODY)
 
 
 ## A goal of your own, for when the next one is far away.
@@ -265,7 +283,8 @@ func _row(rank: String, who: String, ship: int, t: float, mine: bool) -> HBoxCon
 	return r
 
 
-func _ask(file: String, keep: bool) -> void:
+func _ask(file: String, keep: bool, t: float) -> void:
+	_want = t
 	_say.text = "getting that lap…"
 	var api = host.get_node_or_null("/root/Api")
 	if api != null:
@@ -277,6 +296,14 @@ func _ask(file: String, keep: bool) -> void:
 
 func _ghost(file: String, data: PackedByteArray, keep := false) -> void:
 	if not is_instance_valid(_list):
+		return
+	# Today's list promises the lap of that very time. They may have gone quicker
+	# since, or it was taken down: no other lap is passed off as this one.
+	var lap := LAPS.read(data)
+	if not lap.has("ghost_pos") or (tab == 1 and absf(float(lap.get("best_lap", INF)) - _want) > 0.0005):
+		_gone["%s %.3f" % [file, _want]] = true
+		_show()
+		_say.text = "that lap isn't there any more."
 		return
 	if keep:
 		_store(file.get_file(), data)

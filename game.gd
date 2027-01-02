@@ -314,8 +314,9 @@ static var _daily_pending: Dictionary = {}
 static var _daily_inflight: Dictionary = {}
 
 ## Called on every completed player lap: if it's on TODAY's circuit and beats
-## what we already sent, push it to the daily board.
-static func maybe_submit_daily(map_nm: String, t: float, ship_idx: int = 0) -> void:
+## what we already sent, push it to the daily board. `lap` is the drive itself
+## (see pack_lap), for others to race; empty when it wasn't recorded whole.
+static func maybe_submit_daily(map_nm: String, t: float, ship_idx: int = 0, lap := PackedByteArray()) -> void:
 	if not Prefs.share_times:
 		return
 	if String(MAPS[daily_map()]["name"]) != map_nm or t <= 0.5:
@@ -326,7 +327,7 @@ static func maybe_submit_daily(map_nm: String, t: float, ship_idx: int = 0) -> v
 	var pending: Dictionary = _daily_pending.get(key, {})
 	if pending.is_empty() or t < float(pending.get("time", INF)):
 		_daily_pending[key] = {
-			"map": map_nm, "time": t, "day": daily_day(), "ship": ship_idx}
+			"map": map_nm, "time": t, "day": daily_day(), "ship": ship_idx, "lap": lap}
 	var ml := Engine.get_main_loop()
 	if ml and ml.root.has_node("Api"):
 		ml.root.get_node("Api").note_daily_lap(map_nm, t, daily_day(), ship_idx)
@@ -345,12 +346,13 @@ static func _drain_daily(key: String) -> void:
 		var req: Dictionary = _daily_pending[key]
 		var attempt_time := float(req["time"])
 		var ok: bool = await ml.root.get_node("Api").upload_daily(
-			String(req["map"]), attempt_time, int(req["day"]), int(req["ship"]))
+			String(req["map"]), attempt_time, int(req["day"]), int(req["ship"]), req["lap"])
 		if not ok:
 			break
 		_daily_sent[key] = minf(float(_daily_sent.get(key, INF)), attempt_time)
 		# A faster lap may have arrived while this request was in flight.
-		if float((_daily_pending[key] as Dictionary).get("time", INF)) >= float(_daily_sent[key]):
+		# Sharing may also have been switched off meanwhile: then nothing is left.
+		if float((_daily_pending.get(key, {}) as Dictionary).get("time", INF)) >= float(_daily_sent[key]):
 			_daily_pending.erase(key)
 	_daily_inflight.erase(key)
 
@@ -1250,8 +1252,12 @@ static func _rec_path(map_name: String) -> String:
 ## Not the rest of the record file (past laps, other names on this device).
 static func replay_bytes(map_name: String) -> PackedByteArray:
 	var rec := load_rec(map_name)
-	var b := var_to_bytes({"timing_schema": 2, "best_lap": rec["best_lap"], "best_class": rec["best_class"],
-		"zone_best": [INF, INF, INF, INF], "ghost_pos": rec["ghost_pos"], "ghost_rot": rec["ghost_rot"]})
+	return pack_lap(rec["best_lap"], rec["best_class"], rec["ghost_pos"], rec["ghost_rot"])
+
+## One lap in the shape every replay file has.
+static func pack_lap(t: float, ship: int, pos: PackedVector2Array, rot: PackedFloat32Array) -> PackedByteArray:
+	var b := var_to_bytes({"timing_schema": 2, "best_lap": t, "best_class": ship,
+		"zone_best": [INF, INF, INF, INF], "ghost_pos": pos, "ghost_rot": rot})
 	var out := PackedByteArray()
 	out.resize(4)
 	out.encode_u32(0, b.size())        # the same shape as FileAccess.store_var
